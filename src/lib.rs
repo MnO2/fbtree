@@ -1,10 +1,10 @@
-//! # fbtree
+//! # feature-btree
 //!
 //! A **Feature B+ tree**: an in-memory ordered map ([`FbTreeMap`]) and set
 //! ([`FbTreeSet`]) keyed by byte strings, with `O(log n)` rank queries.
 //!
 //! ```
-//! use fbtree::FbTreeMap;
+//! use feature_btree::FbTreeMap;
 //!
 //! let mut m = FbTreeMap::new();
 //! m.insert(b"carol", 3);

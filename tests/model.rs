@@ -3,7 +3,7 @@
 
 mod common;
 use common::*;
-use fbtree::{FbTreeMap, FbTreeSet};
+use feature_btree::{FbTreeMap, FbTreeSet};
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
@@ -236,12 +236,12 @@ fn ascending_and_descending_bulk() {
     if !cfg!(miri) {
         let leaves = up.as_map().debug_shape().matches('[').count();
         assert!(
-            leaves <= n as usize / fbtree::NODE_CAPACITY + 2,
+            leaves <= n as usize / feature_btree::NODE_CAPACITY + 2,
             "ascending inserts left {leaves} leaves"
         );
         let leaves = down.as_map().debug_shape().matches('[').count();
         assert!(
-            leaves <= n as usize / fbtree::NODE_CAPACITY + 2,
+            leaves <= n as usize / feature_btree::NODE_CAPACITY + 2,
             "descending inserts left {leaves} leaves"
         );
     }

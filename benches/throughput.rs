@@ -11,7 +11,7 @@
 //! dependencies, dev-dependencies included. `docs/benchmarks.md` explains how
 //! each row is measured and records the published results.
 
-use fbtree::FbTreeMap;
+use feature_btree::FbTreeMap;
 use std::collections::BTreeMap;
 use std::hint::black_box;
 use std::ops::Bound;

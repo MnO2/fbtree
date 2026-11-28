@@ -14,7 +14,7 @@
 
 mod common;
 use common::*;
-use fbtree::FbTreeSet;
+use feature_btree::FbTreeSet;
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -49,7 +49,7 @@ fn model_binary() -> Option<PathBuf> {
 fn make_trace(seed: u64, d: Dist, ops: usize, shape_every: usize) -> (String, Vec<String>) {
     let mut rng = Rng(seed);
     let mut set = FbTreeSet::new();
-    let mut trace = format!("B {}\n", fbtree::NODE_CAPACITY);
+    let mut trace = format!("B {}\n", feature_btree::NODE_CAPACITY);
     let mut expected = Vec::new();
     for step in 0..ops {
         let phase = step * 4 / ops;
@@ -156,7 +156,7 @@ fn rust_matches_lean_model() {
     }
     eprintln!(
         "conformance: {traces} traces, {lines} compared outputs, fanout {}",
-        fbtree::NODE_CAPACITY
+        feature_btree::NODE_CAPACITY
     );
 }
 
@@ -185,7 +185,7 @@ fn rust_search_matches_lean_search() {
     for case in 0..cases {
         let d = ALL_DISTS[case % ALL_DISTS.len()];
         // A node: up to NODE_CAPACITY distinct sorted keys.
-        let want = rng.below(fbtree::NODE_CAPACITY as u64 + 1) as usize;
+        let want = rng.below(feature_btree::NODE_CAPACITY as u64 + 1) as usize;
         let mut keys: Vec<Vec<u8>> = (0..want * 2).map(|_| gen_key(&mut rng, d)).collect();
         keys.sort();
         keys.dedup();
@@ -221,7 +221,7 @@ fn rust_search_matches_lean_search() {
         let q = rng.below(max_q as u64 + 1) as usize;
 
         let refs: Vec<&[u8]> = keys.iter().map(|k| &k[..]).collect();
-        let got = fbtree::search_probe(&refs, p, &probe, q);
+        let got = feature_btree::search_probe(&refs, p, &probe, q);
         // Independent of Lean: the result must be the plain lower bound.
         assert_eq!(got.idx, keys.iter().filter(|k| k[..] < probe[..]).count());
         assert_eq!(got.eq, keys.contains(&probe));
@@ -260,6 +260,6 @@ fn rust_search_matches_lean_search() {
     }
     eprintln!(
         "search conformance: {cases} nodes, fanout {}",
-        fbtree::NODE_CAPACITY
+        feature_btree::NODE_CAPACITY
     );
 }

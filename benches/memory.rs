@@ -11,7 +11,7 @@
 //! rounding and bookkeeping come on top and depend on the allocator).
 //! `docs/benchmarks.md` records the published results.
 
-use fbtree::FbTreeSet;
+use feature_btree::FbTreeSet;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};

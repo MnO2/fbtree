@@ -12,7 +12,7 @@ use crate::map::FbTreeMap;
 /// as a Feature B+ tree. See [`FbTreeMap`] for details.
 ///
 /// ```
-/// use fbtree::FbTreeSet;
+/// use feature_btree::FbTreeSet;
 ///
 /// let mut s = FbTreeSet::new();
 /// assert!(s.insert(b"pear"));

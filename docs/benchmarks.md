@@ -1,7 +1,11 @@
 # Benchmarks
 
-How `fbtree` compares with the standard library's B-tree on byte-string keys:
-what is measured, how, the full results, and how to reproduce them.
+How `feature-btree` compares with the standard library's B-tree on byte-string
+keys: what is measured, how, the full results, and how to reproduce them.
+
+Throughout this page *fbtree* is short for this crate's Feature B+ tree
+(`feature_btree::FbTreeMap`). It is also the column label the benchmark
+programs print.
 
 ## Summary
 

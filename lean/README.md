@@ -1,6 +1,6 @@
 # Lean model and proofs
 
-A Lean 4 development about the algorithms of the `fbtree` crate. It contains
+A Lean 4 development about the algorithms of the `feature-btree` crate. It contains
 
 * a purely functional **model** of the tree and of the per-node feature
   search,

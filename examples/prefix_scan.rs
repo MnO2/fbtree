@@ -10,7 +10,7 @@
 //! keys under a prefix is the difference of two ranks: two `O(log n)` descents,
 //! whatever the size of the range.
 
-use fbtree::FbTreeMap;
+use feature_btree::FbTreeMap;
 
 /// The smallest byte string that is greater than every string starting with
 /// `prefix`, or `None` if there is no such string (the prefix is empty or
@@ -27,7 +27,7 @@ fn prefix_end(prefix: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// All entries whose key starts with `prefix`, in key order.
-fn scan<'a, V>(map: &'a FbTreeMap<V>, prefix: &[u8]) -> fbtree::iter::Iter<'a, V> {
+fn scan<'a, V>(map: &'a FbTreeMap<V>, prefix: &[u8]) -> feature_btree::iter::Iter<'a, V> {
     match prefix_end(prefix) {
         Some(end) => map.range(prefix..end.as_slice()),
         None => map.range(prefix..),

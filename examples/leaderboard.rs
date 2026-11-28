@@ -11,7 +11,7 @@
 //! position?" and "who is at position 100?" are `O(log n)` descents, not
 //! scans.
 
-use fbtree::FbTreeSet;
+use feature_btree::FbTreeSet;
 use std::collections::HashMap;
 
 #[derive(Default)]

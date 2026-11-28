@@ -1,6 +1,6 @@
 # Design
 
-This document explains how `fbtree` works, in enough detail to read the source
+This document explains how `feature-btree` works, in enough detail to read the source
 with confidence. The short version is in the [README](../README.md#design); the
 proofs about the algorithms are described in [`lean/README.md`](../lean/README.md).
 

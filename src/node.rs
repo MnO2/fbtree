@@ -96,11 +96,11 @@ impl<V> Entry<V> {
     fn layout(key_len: usize) -> Layout {
         let size = match Self::KEY_OFFSET.checked_add(key_len) {
             Some(s) => s.max(mem::size_of::<Self>()),
-            None => panic!("fbtree: key too large"),
+            None => panic!("feature-btree: key too large"),
         };
         match Layout::from_size_align(size, mem::align_of::<Self>()) {
             Ok(l) => l,
-            Err(_) => panic!("fbtree: key too large"),
+            Err(_) => panic!("feature-btree: key too large"),
         }
     }
 

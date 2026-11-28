@@ -45,7 +45,7 @@ use crate::node::*;
 /// # Examples
 ///
 /// ```
-/// use fbtree::FbTreeMap;
+/// use feature_btree::FbTreeMap;
 ///
 /// let mut m = FbTreeMap::new();
 /// m.insert(b"carol", 3);
@@ -283,7 +283,7 @@ impl<V> FbTreeMap<V> {
     /// # Panics
     /// Panics if `key` is longer than `u32::MAX` bytes.
     pub fn insert(&mut self, key: &[u8], value: V) -> Option<V> {
-        assert!(key.len() <= u32::MAX as usize, "fbtree: key too large");
+        assert!(key.len() <= u32::MAX as usize, "feature-btree: key too large");
         // SAFETY: the tree invariants hold on entry and every helper restores
         // them before returning.
         unsafe {
@@ -947,7 +947,7 @@ impl<V> FbTreeMap<V> {
     /// order. An inverted range yields nothing.
     ///
     /// ```
-    /// use fbtree::FbTreeMap;
+    /// use feature_btree::FbTreeMap;
     /// let m: FbTreeMap<u32> = [("a", 1), ("b", 2), ("c", 3)].into_iter().collect();
     /// let got: Vec<_> = m.range("b"..).map(|(k, v)| (k, *v)).collect();
     /// assert_eq!(got, [(&b"b"[..], 2), (b"c", 3)]);

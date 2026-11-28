@@ -1,11 +1,14 @@
-# fbtree
+# feature-btree
 
 [![CI](https://github.com/MnO2/fbtree/actions/workflows/ci.yml/badge.svg)](https://github.com/MnO2/fbtree/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/feature-btree.svg)](https://crates.io/crates/feature-btree)
+[![docs.rs](https://img.shields.io/docsrs/feature-btree)](https://docs.rs/feature-btree)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![MSRV: 1.77](https://img.shields.io/badge/rustc-1.77%2B-orange.svg)](Cargo.toml)
 
-A **Feature B+ tree** in Rust: an in-memory ordered map (`FbTreeMap<V>`) and set
-(`FbTreeSet`) keyed by byte strings, with `O(log n)` rank queries.
+A **Feature B+ tree** (*fbtree* for short) in Rust: an in-memory ordered map
+(`FbTreeMap<V>`) and set (`FbTreeSet`) keyed by byte strings, with `O(log n)`
+rank queries.
 
 * **Fast on byte-string keys.** Inserts, lookups and removals run at 1.4× to
   5.0× the speed of `std::collections::BTreeMap<Box<[u8]>, _>` at 5 million
@@ -23,7 +26,7 @@ A **Feature B+ tree** in Rust: an in-memory ordered map (`FbTreeMap<V>`) and set
 It is single-threaded: a plain owned container, like `BTreeMap`.
 
 ```rust
-use fbtree::FbTreeMap;
+use feature_btree::FbTreeMap;
 
 let mut m = FbTreeMap::new();
 m.insert(b"carol", 3);
@@ -67,14 +70,22 @@ independent implementation of the idea, not a port of that code.
 
 ## Installation
 
-The crate is not on crates.io. Depend on the repository:
+```sh
+cargo add feature-btree
+```
+
+or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-fbtree = { git = "https://github.com/MnO2/fbtree" }
+feature-btree = "0.1"
 ```
 
 It needs Rust 1.77 or later and `alloc`; it does not need `std`.
+
+The crate is published as `feature-btree` (imported as `feature_btree`) because
+the short name was already taken on crates.io. The repository keeps the short
+name.
 
 ## API
 

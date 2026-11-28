@@ -1,11 +1,12 @@
 [package]
-name = "fbtree"
+name = "feature-btree"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.77"
 description = "Feature B+ tree: a cache-friendly, order-statistic ordered map/set keyed by byte strings"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/MnO2/fbtree"
+documentation = "https://docs.rs/feature-btree"
 readme = "README.md"
 keywords = ["btree", "b-plus-tree", "ordered-map", "sorted-set", "rank"]
 categories = ["data-structures", "no-std"]
