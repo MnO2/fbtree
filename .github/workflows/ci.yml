@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # x86_64 Linux and aarch64 macOS.
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup default stable
+      - name: Format
+        run: cargo fmt --check
+      - name: Clippy
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-targets --features tiny-nodes -- -D warnings
+      - name: Test (fanout 60)
+        run: cargo test --release
+      - name: Test (fanout 4)
+        run: cargo test --release --features tiny-nodes
+      - name: Examples
+        run: |
+          cargo run --release --example leaderboard
+          cargo run --release --example prefix_scan
+      - name: Docs
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+  msrv:
+    name: msrv (1.77)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust 1.77
+        run: rustup toolchain install 1.77 --profile minimal
+      - name: Check the library
+        run: cargo +1.77 check --lib
+
+  lean:
+    name: lean proofs and conformance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install elan
+        run: |
+          curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Check the proofs and build the model
+        working-directory: lean
+        run: lake build
+      - name: Axiom audit
+        working-directory: lean
+        run: |
+          lake env lean Audit.lean | tee audit.txt
+          if grep -q sorryAx audit.txt; then
+            echo "a theorem depends on sorry"
+            exit 1
+          fi
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Conformance (fanout 60)
+        run: cargo test --release --test conformance -- --nocapture
+        env:
+          FBTREE_REQUIRE_LEAN: 1
+      - name: Conformance (fanout 4)
+        run: cargo test --release --test conformance --features tiny-nodes -- --nocapture
+        env:
+          FBTREE_REQUIRE_LEAN: 1
+
+  miri:
+    name: miri
+    runs-on: ubuntu-latest
+    env:
+      MIRIFLAGS: -Zmiri-strict-provenance
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Miri
+        run: |
+          rustup toolchain install nightly --profile minimal --component miri --allow-downgrade
+          cargo +nightly miri setup
+      - name: Miri (fanout 60)
+        run: cargo +nightly miri test --lib --test model
+      - name: Miri (fanout 4)
+        run: cargo +nightly miri test --lib --test model --features tiny-nodes

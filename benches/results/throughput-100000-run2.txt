@@ -1,0 +1,48 @@
+
+random u64 (8 bytes): 100000 keys, avg 8 bytes
+  ns/op                           fbtree  BTreeMap    ratio
+  insert (random order)             83.4     140.5    1.68x
+  get (hit, random)                 76.5     135.8    1.77x
+  get (miss, random)                65.0     127.5    1.96x
+  rank (random)                     89.8       n/a
+  get_by_rank (random)              27.8       n/a
+  iterate all                        1.1       2.2    2.00x
+  range scan (100 per seek)          2.4       3.3    1.38x
+  remove (random order)            110.5     143.7    1.30x
+  pop_first + push max              94.0     143.4    1.53x
+
+sequential u64, inserted ascending: 100000 keys, avg 8 bytes
+  ns/op                           fbtree  BTreeMap    ratio
+  insert (ascending)                23.5      92.9    3.96x
+  get (hit, random)                 46.0     118.2    2.57x
+  get (miss, random)                35.4     116.5    3.29x
+  rank (random)                     73.2       n/a
+  get_by_rank (random)              25.0       n/a
+  iterate all                        0.6       1.4    2.37x
+  range scan (100 per seek)          1.6       2.6    1.61x
+  remove (random order)             96.8     141.1    1.46x
+  pop_first + push max              74.3     118.7    1.60x
+
+"user:profile:<12 digits>" (25 bytes, shared prefix): 99042 keys, avg 25 bytes
+  ns/op                           fbtree  BTreeMap    ratio
+  insert (random order)             94.9     172.1    1.81x
+  get (hit, random)                 77.4     154.5    2.00x
+  get (miss, random)                69.0     147.7    2.14x
+  rank (random)                     93.1       n/a
+  get_by_rank (random)              27.7       n/a
+  iterate all                        1.2       2.2    1.88x
+  range scan (100 per seek)          2.2       4.0    1.86x
+  remove (random order)            107.7     164.7    1.53x
+  pop_first + push max              82.6     134.6    1.63x
+
+URL-like (hierarchical, variable length): 99995 keys, avg 39 bytes
+  ns/op                           fbtree  BTreeMap    ratio
+  insert (random order)            217.4     191.8    0.88x
+  get (hit, random)                183.4     170.8    0.93x
+  get (miss, random)               182.8     165.2    0.90x
+  rank (random)                    216.7       n/a
+  get_by_rank (random)              28.4       n/a
+  iterate all                        1.2       2.2    1.86x
+  range scan (100 per seek)          2.6       3.6    1.35x
+  remove (random order)            219.2     208.0    0.95x
+  pop_first + push max              89.0     137.9    1.55x

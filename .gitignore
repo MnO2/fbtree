@@ -1,0 +1,15 @@
+# Rust build output
+/target
+
+# This is a library without dependencies; the lock file carries no information.
+Cargo.lock
+
+# Lean build output (proof objects and the `model` executable)
+/lean/.lake
+
+# Editor and OS clutter
+.DS_Store
+*.swp
+*~
+/.idea
+/.vscode

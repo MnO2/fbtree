@@ -1,0 +1,10 @@
+name = "fbtree"
+version = "0.1.0"
+defaultTargets = ["FbTree", "model"]
+
+[[lean_lib]]
+name = "FbTree"
+
+[[lean_exe]]
+name = "model"
+root = "Main"

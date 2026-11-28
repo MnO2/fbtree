@@ -1,0 +1,6 @@
+overhead per key in bytes (1000000 keys), excluding the key bytes
+                                       fbtree  BTreeSet<Box<[u8]>>   saved
+  20-byte keys, inserted ascending       17.3                 34.3     50%
+  20-byte keys, inserted randomly        23.3                 27.1     14%
+  8-byte keys, inserted randomly         23.3                 27.1     14%
+  20-byte keys, bulk-built (collect)      n/a                 18.2

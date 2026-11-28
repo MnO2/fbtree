@@ -1,0 +1,38 @@
+[package]
+name = "fbtree"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.77"
+description = "Feature B+ tree: a cache-friendly, order-statistic ordered map/set keyed by byte strings"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/MnO2/fbtree"
+readme = "README.md"
+keywords = ["btree", "b-plus-tree", "ordered-map", "sorted-set", "rank"]
+categories = ["data-structures", "no-std"]
+# The Lean sources ship with the crate; their build output and the CI
+# configuration do not.
+exclude = ["lean/.lake", ".github/"]
+
+[features]
+# INTERNAL, testing only: shrinks the node fanout from 60 to 4 so that short
+# operation traces exercise splits, merges and root collapses at every level.
+tiny-nodes = []
+
+# The benchmarks are plain programs with a hand-rolled harness, which keeps the
+# crate free of dependencies (dev-dependencies included).
+[[bench]]
+name = "throughput"
+harness = false
+
+[[bench]]
+name = "memory"
+harness = false
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+debug = false
+
+[profile.bench]
+inherits = "release"
