@@ -145,7 +145,7 @@ fn compare(bin: &PathBuf, trace: &str, expected: &[String], what: &str) {
 #[test]
 fn rust_matches_lean_model() {
     let Some(bin) = model_binary() else { return };
-    let tiny = cfg!(feature = "tiny-nodes");
+    let tiny = cfg!(fbtree_tiny_nodes);
     let (ops, shape_every) = if tiny { (4000, 5) } else { (9000, 150) };
     let mut traces = 0;
     let mut lines = 0;

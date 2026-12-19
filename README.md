@@ -290,9 +290,9 @@ traces on both sides and requires identical output:
   the feature comparison relies on LLVM auto-vectorisation, which was confirmed
   by inspecting the aarch64 binary (NEON `cmhi`/`cmhs`). All published numbers
   are from `aarch64-apple-darwin`; CI also runs the tests on x86-64 Linux.
-* `check_invariants`, `debug_shape`, `search_probe` and the `tiny-nodes`
-  feature exist for the test suite. They are hidden from the documentation and
-  are not part of the supported API.
+* `check_invariants`, `debug_shape`, `search_probe` and the compiler flag
+  `--cfg fbtree_tiny_nodes` exist for the test suite. They are hidden from the
+  documentation and are not part of the supported API.
 
 ## Repository layout
 
@@ -324,8 +324,8 @@ lean/             Lean 4 model, proofs and executable model (see lean/README.md)
 ## Building and testing
 
 ```sh
-cargo test --release                        # unit, differential, doc tests
-cargo test --release --features tiny-nodes  # the same at fanout 4
+cargo test --release                                      # unit, differential, doc tests
+RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --release  # the same at fanout 4
 ```
 
 The Lean side needs [elan](https://github.com/leanprover/elan); Lean 4.36.0 is
@@ -335,7 +335,7 @@ pinned in `lean/lean-toolchain`.
 (cd lean && lake build)                     # check the proofs, build the model
 (cd lean && lake env lean Audit.lean)       # check the axioms behind each theorem
 FBTREE_REQUIRE_LEAN=1 cargo test --release --test conformance
-FBTREE_REQUIRE_LEAN=1 cargo test --release --test conformance --features tiny-nodes
+FBTREE_REQUIRE_LEAN=1 RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --release --test conformance
 ```
 
 Without the model binary the conformance tests skip themselves, unless

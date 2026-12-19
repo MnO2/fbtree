@@ -14,10 +14,13 @@ categories = ["data-structures", "no-std"]
 # configuration do not.
 exclude = ["lean/.lake", ".github/"]
 
-[features]
-# INTERNAL, testing only: shrinks the node fanout from 60 to 4 so that short
-# operation traces exercise splits, merges and root collapses at every level.
-tiny-nodes = []
+[lints.rust]
+# INTERNAL, testing only: building with RUSTFLAGS="--cfg fbtree_tiny_nodes"
+# shrinks the node fanout from 60 to 4, so that short operation traces exercise
+# splits, merges and root collapses at every level. This is deliberately not a
+# Cargo feature: features are unified, so a single crate enabling it would slow
+# the tree down for every other user in the same dependency graph.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(fbtree_tiny_nodes)"] }
 
 # The benchmarks are plain programs with a hand-rolled harness, which keeps the
 # crate free of dependencies (dev-dependencies included).

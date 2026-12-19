@@ -194,7 +194,7 @@ fn count_leaves<V>(m: &FbTreeMap<V>) -> usize {
 fn ops() -> usize {
     if cfg!(miri) {
         160
-    } else if cfg!(feature = "tiny-nodes") {
+    } else if cfg!(fbtree_tiny_nodes) {
         6000
     } else {
         12000
@@ -271,7 +271,7 @@ fn ascending_and_descending_bulk() {
 /// first insert at the front has to split it, but that split must leave enough
 /// room for the following ones. (Nodes of four keys are too small for that.)
 #[test]
-#[cfg(not(feature = "tiny-nodes"))]
+#[cfg(not(fbtree_tiny_nodes))]
 #[cfg_attr(miri, ignore = "slow, and about speed rather than memory safety")]
 fn churn_at_the_front_does_not_split_every_round() {
     // Enough keys for the parent of the first leaf to be full as well.

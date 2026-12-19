@@ -39,14 +39,18 @@ jobs:
           rustup default stable
       - name: Format
         run: cargo fmt --check
-      - name: Clippy
-        run: |
-          cargo clippy --all-targets -- -D warnings
-          cargo clippy --all-targets --features tiny-nodes -- -D warnings
+      - name: Clippy (fanout 60)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (fanout 4)
+        run: cargo clippy --all-targets -- -D warnings
+        env:
+          RUSTFLAGS: --cfg fbtree_tiny_nodes
       - name: Test (fanout 60)
         run: cargo test --release
       - name: Test (fanout 4)
-        run: cargo test --release --features tiny-nodes
+        run: cargo test --release
+        env:
+          RUSTFLAGS: --cfg fbtree_tiny_nodes
       - name: Examples
         run: |
           cargo run --release --example leaderboard
@@ -90,9 +94,10 @@ jobs:
         env:
           FBTREE_REQUIRE_LEAN: 1
       - name: Conformance (fanout 4)
-        run: cargo test --release --test conformance --features tiny-nodes -- --nocapture
+        run: cargo test --release --test conformance -- --nocapture
         env:
           FBTREE_REQUIRE_LEAN: 1
+          RUSTFLAGS: --cfg fbtree_tiny_nodes
 
   miri:
     name: miri
@@ -108,4 +113,6 @@ jobs:
       - name: Miri (fanout 60)
         run: cargo +nightly miri test --lib --test model
       - name: Miri (fanout 4)
-        run: cargo +nightly miri test --lib --test model --features tiny-nodes
+        run: cargo +nightly miri test --lib --test model
+        env:
+          RUSTFLAGS: --cfg fbtree_tiny_nodes

@@ -49,9 +49,9 @@ use core::{mem, ptr, slice};
 ///
 /// 60 makes a leaf exactly 768 bytes on 64-bit targets, which is a size class
 /// of jemalloc, mimalloc and the macOS allocator.
-#[cfg(not(feature = "tiny-nodes"))]
+#[cfg(not(fbtree_tiny_nodes))]
 pub(crate) const B: usize = 60;
-#[cfg(feature = "tiny-nodes")]
+#[cfg(fbtree_tiny_nodes)]
 pub(crate) const B: usize = 4;
 
 /// Number of feature lanes per node. Always a full multiple of every SIMD
@@ -881,7 +881,7 @@ mod tests {
     #[test]
     fn node_sizes() {
         // The layout the fanout was chosen for (64-bit targets, default fanout).
-        if cfg!(all(target_pointer_width = "64", not(feature = "tiny-nodes"))) {
+        if cfg!(all(target_pointer_width = "64", not(fbtree_tiny_nodes))) {
             assert_eq!(core::mem::size_of::<Leaf<u64>>(), 768);
             assert_eq!(core::mem::size_of::<Inner<u64>>(), 1712);
         }
