@@ -22,13 +22,14 @@ The toolchain is pinned in [`lean-toolchain`](lean-toolchain) (Lean 4.36.0);
 
 ```sh
 lake build                  # checks every proof and builds the `model` executable
-lake env lean Audit.lean    # prints the axioms each main theorem depends on
+lake env lean Audit.lean    # checks the axioms each main theorem depends on
 ```
 
-`Audit.lean` should report only `propext`, `Classical.choice` and `Quot.sound`
-(or a subset) for every theorem except `xor_clz_eq_lcp`. That one is proved by
-`bv_decide`, a SAT-based tactic whose certificate is checked by compiled code,
-so it additionally trusts the Lean compiler.
+`Audit.lean` prints the axioms and fails if a theorem depends on anything but
+`propext`, `Classical.choice` and `Quot.sound`. The one exception it makes is for
+`xor_clz_eq_lcp`. That theorem is proved by `bv_decide`, a SAT-based tactic whose
+certificate is checked by compiled code, so it additionally trusts the Lean
+compiler.
 
 ## Layout
 
@@ -48,7 +49,7 @@ Files are listed in dependency order.
 | [`FbTree/Theorems.lean`](FbTree/Theorems.lean) | The statements for whole trees, ending in `Model.run_spec`. |
 | [`FbTree.lean`](FbTree.lean) | Library root; imports everything above. |
 | [`Main.lean`](Main.lean) | The executable model: reads a trace of operations, prints the answers and tree shapes. |
-| [`Audit.lean`](Audit.lean) | Instantiates the main theorem at the Rust crate's fanout and prints axiom dependencies. |
+| [`Audit.lean`](Audit.lean) | Instantiates the main theorem at the Rust crate's fanout and checks axiom dependencies. |
 
 ## Main results
 

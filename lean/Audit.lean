@@ -1,13 +1,34 @@
+import Lean
 import FbTree
 
 /-!
 # Axiom audit
 
-Run with `lake env lean Audit.lean`. Every theorem below must report only the
-three standard axioms of Lean (`propext`, `Classical.choice`, `Quot.sound`) —
-in particular no `sorryAx`. The single exception is `xor_clz_eq_lcp`, which is
-proved by `bv_decide` and therefore also trusts the Lean compiler.
+Run with `lake env lean Audit.lean`. For every theorem below it prints the
+axioms the theorem depends on, and it **fails** unless these are among the three
+standard axioms of Lean (`propext`, `Classical.choice`, `Quot.sound`). A `sorry`,
+a custom axiom or a theorem that no longer exists is therefore an error. The
+single exception is `xor_clz_eq_lcp`, which is proved by `bv_decide` and
+therefore also trusts the Lean compiler.
 -/
+
+/-- `#audit thm` prints the axioms `thm` depends on and fails if there is one
+besides the three standard ones. `#audit thm allowing tac` also accepts the
+axioms that the tactic `tac` generated. -/
+syntax "#audit " ident (" allowing " ident)? : command
+
+open Lean Elab Command in
+elab_rules : command
+  | `(#audit $thm $[allowing $tac]?) => do
+    let name ← liftCoreM <| realizeGlobalConstNoOverloadWithInfo thm
+    let axioms := (← collectAxioms name).toList
+    let allowed (a : Name) : Bool :=
+      [``propext, ``Classical.choice, ``Quot.sound].contains a ||
+        tac.any fun t => a.components.contains t.getId
+    let bad := axioms.filter (!allowed ·)
+    unless bad.isEmpty do
+      throwErrorAt thm "'{name}' depends on axioms that are not allowed: {bad}"
+    logInfoAt thm m!"'{name}' depends on axioms: {axioms}"
 
 open FbTree
 
@@ -22,21 +43,21 @@ theorem rust_run_spec (ops : List (Op Bytes)) :
   Model.run_spec rust_params_valid ops
 
 -- the tree
-#print axioms rust_run_spec
-#print axioms Model.insert_spec
-#print axioms Model.delete_spec
-#print axioms Model.mem_insert
-#print axioms Model.mem_delete
-#print axioms Model.member_iff
-#print axioms Model.rank_eq
-#print axioms Model.get?_eq
-#print axioms Model.sorted
+#audit rust_run_spec
+#audit Model.insert_spec
+#audit Model.delete_spec
+#audit Model.mem_insert
+#audit Model.mem_delete
+#audit Model.member_iff
+#audit Model.rank_eq
+#audit Model.get?_eq
+#audit Model.sorted
 -- the feature search
-#print axioms search_spec
-#print axioms childHint_valid
-#print axioms hint_valid_for_child
-#print axioms isPrefix_of_between
-#print axioms shrink_prefix_valid
-#print axioms featAux_mono
+#audit search_spec
+#audit childHint_valid
+#audit hint_valid_for_child
+#audit isPrefix_of_between
+#audit shrink_prefix_valid
+#audit featAux_mono
 -- the bit trick (bv_decide)
-#print axioms xor_clz_eq_lcp
+#audit xor_clz_eq_lcp allowing bv_decide

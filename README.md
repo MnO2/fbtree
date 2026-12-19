@@ -209,8 +209,8 @@ There are three layers. Only the first is proof.
 
 `lean/FbTree/` is a functional model of the algorithms, 2,700 lines, with no
 `sorry`. `lake env lean Audit.lean` prints the axioms each main theorem depends
-on: only Lean's three standard ones. [`lean/README.md`](lean/README.md) maps
-the files.
+on and fails if one of them is not among Lean's three standard axioms.
+[`lean/README.md`](lean/README.md) maps the files.
 
 *Feature search* (`Search.lean`, a line-by-line model of `search` and
 `child_hint` in `src/node.rs`):
@@ -228,7 +228,7 @@ the files.
   shrinking to the common prefix length is valid).
 * `xor_clz_eq_lcp`: the `leading_zeros(f ^ g) / 8` trick counts equal leading
   bytes. Proved with `bv_decide`, so this one theorem additionally trusts the
-  Lean compiler.
+  Lean compiler; the axiom audit makes an exception for it.
 
 *Tree* (`Tree.lean`, `Theorems.lean`; a model of `src/map.rs` that makes the
 same routing, split, merge and root-collapse decisions):
@@ -332,7 +332,7 @@ pinned in `lean/lean-toolchain`.
 
 ```sh
 (cd lean && lake build)                     # check the proofs, build the model
-(cd lean && lake env lean Audit.lean)       # axioms behind each theorem
+(cd lean && lake env lean Audit.lean)       # check the axioms behind each theorem
 FBTREE_REQUIRE_LEAN=1 cargo test --release --test conformance
 FBTREE_REQUIRE_LEAN=1 cargo test --release --test conformance --features tiny-nodes
 ```
