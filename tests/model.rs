@@ -261,6 +261,25 @@ fn ascending_and_descending_bulk() {
     assert!(up.is_empty());
 }
 
+/// `insert` refuses a key longer than `u32::MAX` bytes and leaves the map as
+/// it was.
+#[test]
+#[cfg(target_pointer_width = "64")]
+#[cfg_attr(miri, ignore = "Miri really allocates the 4 GiB")]
+fn oversized_key_is_refused() {
+    use std::panic::{catch_unwind, AssertUnwindSafe};
+
+    // Zeroed pages are only reserved until somebody reads them.
+    let key = vec![0u8; u32::MAX as usize + 1];
+    let mut m = FbTreeMap::new();
+    for len in 0..2 {
+        assert!(catch_unwind(AssertUnwindSafe(|| m.insert(&key, 0))).is_err());
+        m.check_invariants();
+        assert_eq!(m.len(), len);
+        m.insert(b"\x01", 1);
+    }
+}
+
 #[test]
 fn edge_cases() {
     let mut m = FbTreeMap::new();

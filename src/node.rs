@@ -104,9 +104,13 @@ impl<V> Entry<V> {
         }
     }
 
-    /// Allocates a new entry. `key.len()` must fit in a `u32`.
+    /// Allocates a new entry.
+    ///
+    /// # Panics
+    /// Panics if `key` is longer than `u32::MAX` bytes. A truncated `len`
+    /// would free the entry with the wrong layout.
     pub(crate) fn new(key: &[u8], value: V) -> *mut Self {
-        debug_assert!(key.len() <= u32::MAX as usize);
+        assert!(key.len() <= u32::MAX as usize, "feature-btree: key too large");
         let layout = Self::layout(key.len());
         // SAFETY: the layout has non-zero size (it contains at least `len`).
         unsafe {
@@ -924,6 +928,18 @@ mod tests {
             let le = feats.iter().filter(|&&x| x <= f).count();
             assert_eq!(count_features(&feats, f), (lt, le));
         }
+    }
+
+    /// A key whose length does not fit the `u32` of the entry must be refused.
+    /// Storing a truncated length would free the entry with the wrong layout.
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    #[cfg_attr(miri, ignore = "Miri really allocates the 4 GiB")]
+    #[should_panic(expected = "key too large")]
+    fn oversized_key_is_refused() {
+        // Zeroed pages are reserved, not touched, and the check reads no key.
+        let key = std::vec![0u8; u32::MAX as usize + 1];
+        Entry::new(&key, ());
     }
 
     /// The XOR trick of `child_hint` against the byte-wise definition

@@ -283,15 +283,16 @@ impl<V> FbTreeMap<V> {
     /// # Panics
     /// Panics if `key` is longer than `u32::MAX` bytes.
     pub fn insert(&mut self, key: &[u8], value: V) -> Option<V> {
-        assert!(key.len() <= u32::MAX as usize, "feature-btree: key too large");
         // SAFETY: the tree invariants hold on entry and every helper restores
-        // them before returning.
+        // them before returning. `Entry::new` may panic, but it is called
+        // before anything is allocated or modified.
         unsafe {
             if self.root.is_null() {
+                let e = Entry::new(key, value);
                 let leaf = new_leaf::<V>();
                 let n = leaf as *mut Node<V>;
                 set_prefix_len(n, key.len(), key);
-                leaf_insert_key(n, 0, Entry::new(key, value), 0);
+                leaf_insert_key(n, 0, e, 0);
                 self.root = n;
                 self.head = leaf;
                 self.tail = leaf;
