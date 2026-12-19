@@ -95,8 +95,8 @@ output: every answer, and the exact shape of the tree (which keys sit in which
 node at every level). From the repository root:
 
 ```sh
-FBTREE_REQUIRE_LEAN=1 cargo test --release --test conformance
-FBTREE_REQUIRE_LEAN=1 RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --release --test conformance
+FBTREE_REQUIRE_LEAN=1 cargo test --test conformance
+FBTREE_REQUIRE_LEAN=1 RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --test conformance
 ```
 
 Without `FBTREE_REQUIRE_LEAN` the tests skip themselves when the model binary

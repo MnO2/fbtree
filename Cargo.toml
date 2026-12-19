@@ -32,6 +32,11 @@ harness = false
 name = "memory"
 harness = false
 
+# `cargo test` is optimised for speed but, unlike a release build, keeps the
+# debug assertions and overflow checks.
+[profile.test]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 codegen-units = 1

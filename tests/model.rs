@@ -1,11 +1,11 @@
-//! Differential tests against `std::collections::BTreeMap`, with the full
-//! structural invariant check after every mutation.
+//! Differential tests against `std::collections::BTreeMap` and `BTreeSet`,
+//! with the full structural invariant check after every mutation.
 
 mod common;
 use common::*;
 use feature_btree::{FbTreeMap, FbTreeSet, NODE_CAPACITY};
-use std::collections::BTreeMap;
-use std::ops::Bound;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Bound, RangeBounds};
 
 /// Full comparison of the two maps: invariants, length, forward and backward
 /// iteration, first and last entry.
@@ -32,9 +32,98 @@ fn check_same(m: &FbTreeMap<u64>, model: &BTreeMap<Vec<u8>, u64>) {
     );
 }
 
+/// Takes all items of `it`, each from a randomly chosen end, and returns them
+/// in order. Requires an exact `len()` before every step and nothing after the
+/// last item. The items stay alive together, so that Miri notices if a mutable
+/// iterator hands out the same value twice.
+fn drain_both_ends<I>(rng: &mut Rng, mut it: I) -> Vec<I::Item>
+where
+    I: DoubleEndedIterator + ExactSizeIterator,
+{
+    let n = it.len();
+    let (mut front, mut back) = (Vec::new(), Vec::new());
+    for taken in 0..n {
+        assert_eq!(it.len(), n - taken);
+        if rng.below(2) == 0 {
+            front.push(it.next().expect("ended too early"));
+        } else {
+            back.push(it.next_back().expect("ended too early"));
+        }
+    }
+    assert!(it.next().is_none() && it.next_back().is_none());
+    assert_eq!(it.len(), 0);
+    front.extend(back.into_iter().rev());
+    front
+}
+
+/// Every combination of an unbounded, inclusive or exclusive start at `a` with
+/// such an end at `b`.
+fn bound_pairs<T: Copy>(a: T, b: T) -> impl Iterator<Item = (Bound<T>, Bound<T>)> {
+    let kinds = |x| [Bound::Unbounded, Bound::Included(x), Bound::Excluded(x)];
+    kinds(a)
+        .into_iter()
+        .flat_map(move |start| kinds(b).map(|end| (start, end)))
+}
+
+/// Compares all items of a mutable iterator with the model's and changes both
+/// sides in the same way.
+fn check_and_change<'a, K: PartialEq + std::fmt::Debug>(
+    got: impl IntoIterator<Item = (K, &'a mut u64)>,
+    want: impl IntoIterator<Item = (K, &'a mut u64)>,
+) {
+    let (mut got, mut want) = (got.into_iter(), want.into_iter());
+    loop {
+        let (g, w) = (got.next(), want.next());
+        assert_eq!(g, w);
+        let (Some((_, v)), Some((_, w))) = (g, w) else {
+            break;
+        };
+        *v = v.wrapping_mul(3).wrapping_add(1);
+        *w = w.wrapping_mul(3).wrapping_add(1);
+    }
+}
+
+/// Checks every iterator of the map, from both ends and with every kind of
+/// bounds. The range bounds are random and not sorted: an inverted range has to
+/// come out empty.
+fn check_iterators(rng: &mut Rng, d: Dist, m: &mut FbTreeMap<u64>, model: &mut BTreeMap<Vec<u8>, u64>) {
+    let (a, b) = (gen_key(rng, d), gen_key(rng, d));
+    for bounds in bound_pairs(&a[..], &b[..]) {
+        let inside = |k: &[u8]| RangeBounds::<[u8]>::contains(&bounds, k);
+        let want = model.iter().filter(|(k, _)| inside(k));
+        let got = drain_both_ends(rng, m.range::<[u8], _>(bounds));
+        assert!(
+            got.into_iter().eq(want.map(|(k, v)| (&k[..], v))),
+            "range {bounds:?}"
+        );
+        let want = model.iter_mut().filter(|(k, _)| inside(k));
+        let got = drain_both_ends(rng, m.range_mut::<[u8], _>(bounds));
+        check_and_change(got, want.map(|(k, v)| (&k[..], v)));
+    }
+    let n = model.len() as u64;
+    let (a, b) = (rng.below(n + 2) as usize, rng.below(n + 2) as usize);
+    for bounds in bound_pairs(a, b) {
+        let want = model.iter().enumerate().filter(|(r, _)| bounds.contains(r));
+        let got = drain_both_ends(rng, m.range_by_rank(bounds));
+        assert!(
+            got.into_iter().eq(want.map(|(_, (k, v))| (&k[..], v))),
+            "range_by_rank {bounds:?}"
+        );
+    }
+    let got = drain_both_ends(rng, m.iter_mut());
+    check_and_change(got, model.iter_mut().map(|(k, v)| (&k[..], v)));
+    let got = drain_both_ends(rng, m.values_mut());
+    check_and_change(
+        got.into_iter().map(|v| ((), v)),
+        model.values_mut().map(|v| ((), v)),
+    );
+    assert!(drain_both_ends(rng, m.keys()).into_iter().eq(model.keys()));
+    assert!(drain_both_ends(rng, m.values()).into_iter().eq(model.values()));
+}
+
 /// Applies `ops` random operations to both maps and compares every result.
-/// Every `full_check_every` steps the maps are compared in full and random
-/// key ranges and rank ranges are checked as well.
+/// Every `full_check_every` steps all iterators are checked and the maps are
+/// compared in full.
 fn run(seed: u64, d: Dist, ops: usize, full_check_every: usize) {
     let mut rng = Rng(seed);
     let mut m: FbTreeMap<u64> = FbTreeMap::new();
@@ -90,6 +179,10 @@ fn run(seed: u64, d: Dist, ops: usize, full_check_every: usize) {
         let probe = gen_key(&mut rng, d);
         assert_eq!(m.get(&probe), model.get(&probe), "get {probe:?}");
         assert_eq!(m.contains_key(&probe), model.contains_key(&probe));
+        assert_eq!(
+            m.get_key_value(&probe),
+            model.get_key_value(&probe).map(|(k, v)| (&k[..], v))
+        );
         let lt = model
             .range::<[u8], _>((Bound::Unbounded, Bound::Excluded(&probe[..])))
             .count();
@@ -108,59 +201,8 @@ fn run(seed: u64, d: Dist, ops: usize, full_check_every: usize) {
         }
 
         if step % full_check_every == 0 {
+            check_iterators(&mut rng, d, &mut m, &mut model);
             check_same(&m, &model);
-            // Random key range, all four bound combinations.
-            let (a, b) = (gen_key(&mut rng, d), gen_key(&mut rng, d));
-            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-            for (sb, eb) in [
-                (Bound::Included(&lo[..]), Bound::Excluded(&hi[..])),
-                (Bound::Included(&lo[..]), Bound::Included(&hi[..])),
-                (Bound::Excluded(&lo[..]), Bound::Included(&hi[..])),
-                (Bound::Unbounded, Bound::Excluded(&hi[..])),
-                (Bound::Excluded(&lo[..]), Bound::Unbounded),
-            ] {
-                if lo == hi && matches!((sb, eb), (Bound::Excluded(_), Bound::Excluded(_))) {
-                    continue; // BTreeMap panics on this one
-                }
-                let want: Vec<_> = model
-                    .range::<[u8], _>((sb, eb))
-                    .map(|(k, v)| (k.clone(), *v))
-                    .collect();
-                let got: Vec<_> = m
-                    .range::<[u8], _>((sb, eb))
-                    .map(|(k, v)| (k.to_vec(), *v))
-                    .collect();
-                assert_eq!(got, want);
-                let got_rev: Vec<_> = m
-                    .range::<[u8], _>((sb, eb))
-                    .rev()
-                    .map(|(k, v)| (k.to_vec(), *v))
-                    .collect();
-                assert!(got_rev.iter().eq(want.iter().rev()));
-            }
-            // Random rank range, consumed from both ends alternately.
-            let n = model.len();
-            let s = rng.below(n as u64 + 2) as usize;
-            let e = rng.below(n as u64 + 2) as usize;
-            let want: Vec<_> = model
-                .iter()
-                .skip(s)
-                .take(e.saturating_sub(s))
-                .map(|(k, _)| k.clone())
-                .collect();
-            let mut it = m.range_by_rank(s..e);
-            assert_eq!(it.len(), want.len());
-            let (mut front, mut back) = (Vec::new(), Vec::new());
-            while let Some((k, _)) = it.next() {
-                front.push(k.to_vec());
-                match it.next_back() {
-                    Some((k, _)) => back.push(k.to_vec()),
-                    None => break,
-                }
-            }
-            back.reverse();
-            front.extend(back);
-            assert_eq!(front, want);
         }
     }
     check_same(&m, &model);
@@ -169,8 +211,11 @@ fn run(seed: u64, d: Dist, ops: usize, full_check_every: usize) {
     let c = m.clone();
     c.check_invariants();
     assert!(c == m);
-    let drained: Vec<_> = c.into_iter().map(|(k, v)| (k.into_vec(), v)).collect();
-    assert!(drained.iter().map(|(k, v)| (k, v)).eq(model.iter()));
+    let drained = drain_both_ends(&mut rng, c.into_iter());
+    assert!(drained
+        .iter()
+        .map(|(k, v)| (&k[..], v))
+        .eq(model.iter().map(|(k, v)| (&k[..], v))));
     // Partially consumed owning iterator must free the rest.
     let mut it = m.clone().into_iter();
     it.next();
@@ -203,12 +248,93 @@ fn ops() -> usize {
 
 #[test]
 fn differential_all_distributions() {
+    let (seeds, full_check_every) = if cfg!(miri) { (1, 75) } else { (4, 37) };
     for (i, d) in ALL_DISTS.iter().enumerate() {
-        let seeds: u64 = if cfg!(miri) { 1 } else { 4 };
         for seed in 0..seeds {
-            run(1000 * (i as u64 + 1) + seed, *d, ops(), 37);
+            run(1000 * (i as u64 + 1) + seed, *d, ops(), full_check_every);
         }
     }
+}
+
+/// The set is a thin wrapper around the map, so a shorter run is enough, but
+/// it goes through every method.
+#[test]
+fn set_matches_btreeset() {
+    let ops = if cfg!(miri) { 40 } else { 3000 };
+    for (i, d) in ALL_DISTS.into_iter().enumerate() {
+        let mut rng = Rng(500 + i as u64);
+        let mut s = FbTreeSet::new();
+        let mut model: BTreeSet<Vec<u8>> = BTreeSet::new();
+        for step in 0..ops {
+            // Grow, then drain.
+            let ins_weight = if step < ops / 2 { 75 } else { 35 };
+            let r = rng.below(100);
+            let k = gen_key(&mut rng, d);
+            if r < ins_weight {
+                assert_eq!(s.insert(&k), model.insert(k));
+            } else if r < 94 {
+                assert_eq!(s.remove(&k), model.remove(&k));
+            } else if r < 97 {
+                assert_eq!(s.pop_first().map(Vec::from), model.pop_first());
+            } else {
+                assert_eq!(s.pop_last().map(Vec::from), model.pop_last());
+            }
+            s.as_map().check_invariants();
+            assert_eq!((s.len(), s.is_empty()), (model.len(), model.is_empty()));
+            assert_eq!(s.first(), model.first().map(|k| &k[..]));
+            assert_eq!(s.last(), model.last().map(|k| &k[..]));
+
+            let probe = gen_key(&mut rng, d);
+            let found = model.contains(&probe);
+            let rank = model.iter().filter(|k| **k < probe).count();
+            assert_eq!(s.contains(&probe), found);
+            assert_eq!(s.rank(&probe), if found { Ok(rank) } else { Err(rank) });
+            assert_eq!(s.get_by_rank(rank), model.iter().nth(rank).map(|k| &k[..]));
+
+            if step % 37 == 0 {
+                assert!(drain_both_ends(&mut rng, s.iter()).into_iter().eq(&model));
+                let got = drain_both_ends(&mut rng, s.range(&probe[..]..));
+                assert!(got.into_iter().eq(model.iter().filter(|k| **k >= probe)));
+                let got = drain_both_ends(&mut rng, s.range_by_rank(..rank));
+                assert!(got.into_iter().eq(model.iter().take(rank)));
+                // Rebuilt from its own keys, then taken apart.
+                let copy: FbTreeSet = s.iter().collect();
+                assert!(copy == s);
+                let got = drain_both_ends(&mut rng, copy.into_iter());
+                assert!(got.iter().map(|k| &k[..]).eq(model.iter().map(|k| &k[..])));
+            }
+        }
+    }
+}
+
+/// Trait implementations that the differential tests do not go through.
+#[test]
+fn trait_impls() {
+    let mut m = FbTreeMap::default();
+    m.extend((0..200u64).map(|i| (i.to_be_bytes(), i)));
+    for (k, v) in &mut m {
+        assert_eq!(k, v.to_be_bytes());
+        *v += 1;
+    }
+    assert!((&m).into_iter().map(|(_, v)| *v).eq(1..=200));
+    // Equality covers the values.
+    let mut other = m.clone();
+    assert!(other == m);
+    *other.get_mut(&7u64.to_be_bytes()).unwrap() = 0;
+    assert!(other != m);
+    // The clone of a half-consumed iterator yields the same rest.
+    let (mut iter, mut keys, mut values) = (m.iter(), m.keys(), m.values());
+    assert!(iter.next().is_some() && keys.next_back().is_some() && values.next().is_some());
+    assert!(iter.clone().eq(iter) && keys.clone().eq(keys) && values.clone().eq(values));
+
+    let mut s = FbTreeSet::default();
+    s.extend(["b", "a", "c"]);
+    assert_eq!(format!("{s:?}"), r#"{"a", "b", "c"}"#);
+    let mut iter = (&s).into_iter();
+    assert_eq!(iter.next(), Some(&b"a"[..]));
+    assert!(iter.clone().eq(iter));
+    s.clear();
+    assert!(s.is_empty() && s == FbTreeSet::new());
 }
 
 #[test]
@@ -402,6 +528,7 @@ fn edge_cases() {
     let inverted = m.range_by_rank(2..1).count();
     assert_eq!(inverted, 0);
     assert_eq!(m.range_by_rank(1..100).count(), 2);
+    assert_eq!(m.range_by_rank(..=usize::MAX).count(), 3);
     m.clear();
     m.check_invariants();
     assert!(m.is_empty());

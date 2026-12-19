@@ -256,10 +256,11 @@ traces on both sides and requires identical output:
 
 ### 3. Tested: Rust on its own
 
-* Differential tests against `std::collections::BTreeMap` over seven key
-  distributions, with `check_invariants()` after every mutation. That function
-  checks the hypotheses of the Lean theorems on the real data structure, plus
-  the leaf chain.
+* Differential tests against `std::collections::BTreeMap` and `BTreeSet` over
+  seven key distributions, with `check_invariants()` after every mutation. That
+  function checks the hypotheses of the Lean theorems on the real data
+  structure, plus the leaf chain. All iterators, the mutable ones included, are
+  consumed from both ends and with every kind of range bound.
 * Miri (Stacked Borrows with strict provenance at both fanouts, Tree Borrows at
   the default fanout): no undefined behaviour and no leaks in the unsafe code on
   the tested paths.
@@ -324,9 +325,12 @@ lean/             Lean 4 model, proofs and executable model (see lean/README.md)
 ## Building and testing
 
 ```sh
-cargo test --release                                      # unit, differential, doc tests
-RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --release  # the same at fanout 4
+cargo test                                      # unit, differential, doc tests
+RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test  # the same at fanout 4
 ```
+
+The test profile is optimised but keeps debug assertions and overflow checks,
+which `cargo test --release` leaves out.
 
 The Lean side needs [elan](https://github.com/leanprover/elan); Lean 4.36.0 is
 pinned in `lean/lean-toolchain`.
@@ -334,8 +338,8 @@ pinned in `lean/lean-toolchain`.
 ```sh
 (cd lean && lake build)                     # check the proofs, build the model
 (cd lean && lake env lean Audit.lean)       # check the axioms behind each theorem
-FBTREE_REQUIRE_LEAN=1 cargo test --release --test conformance
-FBTREE_REQUIRE_LEAN=1 RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --release --test conformance
+FBTREE_REQUIRE_LEAN=1 cargo test --test conformance
+FBTREE_REQUIRE_LEAN=1 RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --test conformance
 ```
 
 Without the model binary the conformance tests skip themselves, unless

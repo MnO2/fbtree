@@ -45,12 +45,16 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
         env:
           RUSTFLAGS: --cfg fbtree_tiny_nodes
+      # The test profile has debug assertions and overflow checks, the release
+      # profile does not. Both have to work.
       - name: Test (fanout 60)
-        run: cargo test --release
+        run: cargo test
       - name: Test (fanout 4)
-        run: cargo test --release
+        run: cargo test
         env:
           RUSTFLAGS: --cfg fbtree_tiny_nodes
+      - name: Test (fanout 60, release)
+        run: cargo test --release
       - name: Examples
         run: |
           cargo run --release --example leaderboard
@@ -90,11 +94,11 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
       - name: Conformance (fanout 60)
-        run: cargo test --release --test conformance -- --nocapture
+        run: cargo test --test conformance -- --nocapture
         env:
           FBTREE_REQUIRE_LEAN: 1
       - name: Conformance (fanout 4)
-        run: cargo test --release --test conformance -- --nocapture
+        run: cargo test --test conformance -- --nocapture
         env:
           FBTREE_REQUIRE_LEAN: 1
           RUSTFLAGS: --cfg fbtree_tiny_nodes
