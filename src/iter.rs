@@ -314,6 +314,22 @@ impl<V> IntoIter<V> {
             _marker: PhantomData,
         }
     }
+
+    /// Drops the entries not yet yielded. The cursor moves past an entry, and
+    /// its memory is released, before its value is dropped; if that panics,
+    /// calling this again continues with the next entry.
+    fn free_entries(&mut self) {
+        // SAFETY: as in `next`.
+        unsafe {
+            loop {
+                let e = self.raw.next();
+                if e.is_null() {
+                    break;
+                }
+                drop(Entry::free(e));
+            }
+        }
+    }
 }
 
 impl<V> Iterator for IntoIter<V> {
@@ -356,18 +372,23 @@ impl<V> FusedIterator for IntoIter<V> {}
 
 impl<V> Drop for IntoIter<V> {
     fn drop(&mut self) {
-        // SAFETY: frees the entries not yet yielded, then the node skeleton.
-        unsafe {
-            loop {
-                let e = self.raw.next();
-                if e.is_null() {
-                    break;
+        /// Frees whatever the iterator still owns: entries first, then nodes.
+        struct Rest<'a, V>(&'a mut IntoIter<V>);
+
+        impl<V> Drop for Rest<'_, V> {
+            fn drop(&mut self) {
+                self.0.free_entries();
+                if !self.0.root.is_null() {
+                    // SAFETY: the iterator owns the nodes and is done with them.
+                    unsafe { free_nodes_only(self.0.root) };
                 }
-                drop(Entry::free(e));
-            }
-            if !self.root.is_null() {
-                free_nodes_only(self.root);
             }
         }
+
+        // The destructor of a value may panic. Unwinding then drops `rest`,
+        // which carries on with the next entry, so nothing leaks. (A second
+        // panic while unwinding aborts, as everywhere.)
+        let rest = Rest(self);
+        rest.0.free_entries();
     }
 }

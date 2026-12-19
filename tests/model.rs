@@ -3,7 +3,7 @@
 
 mod common;
 use common::*;
-use feature_btree::{FbTreeMap, FbTreeSet};
+use feature_btree::{FbTreeMap, FbTreeSet, NODE_CAPACITY};
 use std::collections::BTreeMap;
 use std::ops::Bound;
 
@@ -259,6 +259,69 @@ fn ascending_and_descending_bulk() {
         }
     }
     assert!(up.is_empty());
+}
+
+/// A destructor that panics must not keep the remaining values from being
+/// dropped. (Miri additionally checks that no node or entry leaks.)
+#[test]
+fn panicking_destructor_does_not_leak_the_rest() {
+    use std::cell::Cell;
+    use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
+
+    /// Counts its drops. Dropping the value numbered `bad` panics.
+    struct Value<'a> {
+        id: usize,
+        bad: usize,
+        drops: &'a Cell<usize>,
+    }
+    impl Drop for Value<'_> {
+        fn drop(&mut self) {
+            self.drops.set(self.drops.get() + 1);
+            if self.id == self.bad {
+                resume_unwind(Box::new("a panic that does not call the panic hook"));
+            }
+        }
+    }
+
+    let n = 3 * NODE_CAPACITY + 7;
+    let panics = |f: &mut dyn FnMut()| catch_unwind(AssertUnwindSafe(f)).is_err();
+    for bad in [0, 1, NODE_CAPACITY - 1, NODE_CAPACITY, n / 2, n - 2, n - 1] {
+        let drops = Cell::new(0);
+        let value = |id| Value {
+            id,
+            bad,
+            drops: &drops,
+        };
+        let build = || {
+            (0..n)
+                .map(|i| (i.to_be_bytes(), value(i)))
+                .collect::<FbTreeMap<_>>()
+        };
+
+        let mut m = Some(build());
+        assert!(panics(&mut || drop(m.take())));
+        assert_eq!(drops.take(), n, "dropping the map, value {bad} panics");
+
+        let mut m = build();
+        assert!(panics(&mut || m.clear()));
+        assert_eq!(drops.take(), n, "clearing the map, value {bad} panics");
+        // The map is empty and can be used again.
+        m.check_invariants();
+        assert!(m.is_empty());
+        m.insert(b"key", value(n));
+        assert_eq!(m.len(), 1);
+        drop(m);
+        drops.take();
+
+        // The owning iterator, after an entry was taken from each end.
+        let mut it = build().into_iter();
+        for (_key, v) in [it.next(), it.next_back()].into_iter().flatten() {
+            std::mem::forget(v); // it may be the bad one
+        }
+        let mut it = Some(it);
+        assert_eq!(panics(&mut || drop(it.take())), bad != 0 && bad != n - 1);
+        assert_eq!(drops.take(), n - 2, "dropping the iterator, value {bad} panics");
+    }
 }
 
 /// `insert` refuses a key longer than `u32::MAX` bytes and leaves the map as

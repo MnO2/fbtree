@@ -167,14 +167,9 @@ impl<V> FbTreeMap<V> {
 
     /// Removes all entries.
     pub fn clear(&mut self) {
-        let root = mem::replace(&mut self.root, ptr::null_mut());
-        self.len = 0;
-        self.head = ptr::null_mut();
-        self.tail = ptr::null_mut();
-        if !root.is_null() {
-            // SAFETY: the subtree was just detached and is exclusively owned.
-            unsafe { free_subtree(root) };
-        }
+        // The owning iterator frees everything, even if the destructor of a
+        // value panics.
+        drop(mem::take(self).into_iter());
     }
 
     // -----------------------------------------------------------------
@@ -989,29 +984,6 @@ impl<V> FbTreeMap<V> {
         .min(self.len)
         .max(start);
         Iter::new(self.raw_range(start, end))
-    }
-}
-
-/// Frees a whole subtree including its entries.
-///
-/// # Safety
-/// `n` must be the root of a subtree of live nodes and entries that nothing
-/// else references.
-pub(crate) unsafe fn free_subtree<V>(n: *mut Node<V>) {
-    // SAFETY: the caller owns the subtree exclusively.
-    unsafe {
-        let len = (*n).len as usize;
-        if (*n).height == 0 {
-            for i in 0..len {
-                drop(Entry::free((*n).keys[i]));
-            }
-        } else {
-            let inner = n as *mut Inner<V>;
-            for i in 0..len {
-                free_subtree((*inner).children[i]);
-            }
-        }
-        free_node(n);
     }
 }
 
