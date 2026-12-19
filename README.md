@@ -78,10 +78,11 @@ or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-feature-btree = "0.1"
+feature-btree = "0.2"
 ```
 
 It needs Rust 1.77 or later and `alloc`; it does not need `std`.
+[CHANGELOG.md](CHANGELOG.md) lists what changed between versions.
 
 The crate is published as `feature-btree` (imported as `feature_btree`) because
 the short name was already taken on crates.io. The repository keeps the short
