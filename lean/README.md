@@ -89,8 +89,8 @@ on standard input and prints one line of output per operation; the trace
 format is documented at the top of [`Main.lean`](Main.lean). The functions it
 runs are the definitions the theorems above are about.
 
-[`tests/conformance.rs`](../tests/conformance.rs) generates random traces,
-replays them on the Rust tree and on this model, and requires identical
+[`tests/conformance.rs`](../tests/conformance.rs) generates traces, replays
+them on the Rust tree and on this model, and requires identical
 output: every answer, and the exact shape of the tree (which keys sit in which
 node at every level). From the repository root:
 

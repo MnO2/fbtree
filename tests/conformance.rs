@@ -32,13 +32,21 @@ fn opt(k: Option<&[u8]>) -> String {
     }
 }
 
-/// Path of the compiled Lean model, if it has been built.
+/// Path of the compiled Lean model. If it has not been built, the calling
+/// test has to skip itself (`None`), unless `FBTREE_REQUIRE_LEAN` is set.
 fn model_binary() -> Option<PathBuf> {
     let p = match std::env::var_os("FBTREE_LEAN_MODEL") {
         Some(p) => PathBuf::from(p),
         None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lean/.lake/build/bin/model"),
     };
-    p.exists().then_some(p)
+    if p.exists() {
+        return Some(p);
+    }
+    if std::env::var_os("FBTREE_REQUIRE_LEAN").is_some() {
+        panic!("Lean model binary not found; run `lake build` in lean/");
+    }
+    eprintln!("SKIPPED: Lean model binary not found; run `lake build` in lean/");
+    None
 }
 
 /// Builds a trace and the output the Rust implementation produces for it.
@@ -120,17 +128,23 @@ fn run_model(bin: &PathBuf, trace: &str) -> Vec<String> {
         .collect()
 }
 
+/// Runs `trace` on the model and requires exactly the `expected` output.
+fn compare(bin: &PathBuf, trace: &str, expected: &[String], what: &str) {
+    let got = run_model(bin, trace);
+    assert_eq!(got.len(), expected.len(), "output length differs ({what})");
+    for (n, (g, e)) in got.iter().zip(expected).enumerate() {
+        assert!(
+            g == e,
+            "{what}: output line {n} differs\n  lean: {g}\n  rust: {e}"
+        );
+    }
+}
+
 /// Whole-tree conformance: every answer and every recorded tree shape must
 /// match the model, on three seeds for each of the seven key distributions.
 #[test]
 fn rust_matches_lean_model() {
-    let Some(bin) = model_binary() else {
-        if std::env::var_os("FBTREE_REQUIRE_LEAN").is_some() {
-            panic!("Lean model binary not found; run `lake build` in lean/");
-        }
-        eprintln!("SKIPPED: Lean model binary not found; run `lake build` in lean/");
-        return;
-    };
+    let Some(bin) = model_binary() else { return };
     let tiny = cfg!(feature = "tiny-nodes");
     let (ops, shape_every) = if tiny { (4000, 5) } else { (9000, 150) };
     let mut traces = 0;
@@ -138,18 +152,7 @@ fn rust_matches_lean_model() {
     for (i, d) in ALL_DISTS.iter().enumerate() {
         for seed in 0..3u64 {
             let (trace, expected) = make_trace(77_000 + 100 * i as u64 + seed, *d, ops, shape_every);
-            let got = run_model(&bin, &trace);
-            assert_eq!(
-                got.len(),
-                expected.len(),
-                "output length differs ({d:?}, seed {seed})"
-            );
-            for (n, (g, e)) in got.iter().zip(&expected).enumerate() {
-                assert!(
-                    g == e,
-                    "{d:?} seed {seed}: output line {n} differs\n  lean: {g}\n  rust: {e}"
-                );
-            }
+            compare(&bin, &trace, &expected, &format!("{d:?} seed {seed}"));
             traces += 1;
             lines += expected.len();
         }
@@ -158,6 +161,65 @@ fn rust_matches_lean_model() {
         "conformance: {traces} traces, {lines} compared outputs, fanout {}",
         feature_btree::NODE_CAPACITY
     );
+}
+
+/// Whole-tree conformance on sequential keys, where the splits at the two ends
+/// of a level decide the shape of the tree. Random keys seldom cause one, and
+/// at fanout 60 hardly ever above the leaves.
+#[test]
+fn rust_matches_lean_model_at_both_ends() {
+    #[derive(Clone, Copy)]
+    enum Op {
+        Insert(u32),
+        PopFirst,
+        PopLast,
+    }
+    use Op::*;
+
+    let Some(bin) = model_binary() else { return };
+    let b = feature_btree::NODE_CAPACITY as u32;
+    // More keys than fit below a single inner node: at least three levels.
+    let n = (b * b + 3 * b).max(300);
+    let mut ops = Vec::new();
+    ops.extend((1..=n).rev().map(Insert));
+    ops.extend([Insert(0), PopFirst].repeat(40));
+    ops.extend((n + 1..=2 * n).map(Insert));
+    ops.extend([Insert(u32::MAX), PopLast].repeat(40));
+    // Down to the nodes that the ascending inserts filled completely, and churn
+    // at the front once more.
+    ops.extend([PopFirst].repeat(n as usize));
+    ops.extend([Insert(0), PopFirst].repeat(40));
+    ops.extend([PopFirst, PopLast, PopLast].repeat((n as usize).div_ceil(3)));
+
+    let mut set = FbTreeSet::new();
+    let mut trace = format!("B {b}\n");
+    let mut expected = Vec::new();
+    let mut height = 0;
+    for (step, op) in ops.iter().enumerate() {
+        match *op {
+            Insert(k) => {
+                let k = k.to_be_bytes();
+                trace += &format!("i {}\n", hex(&k));
+                expected.push((set.insert(&k) as u8).to_string());
+            }
+            PopFirst => {
+                trace += "pf\n";
+                expected.push(opt(set.pop_first().as_deref()));
+            }
+            PopLast => {
+                trace += "pl\n";
+                expected.push(opt(set.pop_last().as_deref()));
+            }
+        }
+        height = height.max(set.as_map().height());
+        if step % (n as usize / 8 + 1) == 0 {
+            trace += "shape\n";
+            expected.push(set.as_map().debug_shape());
+        }
+    }
+    set.as_map().check_invariants();
+    assert!(height >= 3 && set.is_empty());
+    compare(&bin, &trace, &expected, "sequential keys");
 }
 
 /// Length of the longest common prefix, written naively on purpose: it must
@@ -171,13 +233,7 @@ fn lcp(a: &[u8], b: &[u8]) -> usize {
 /// `childHint_valid` are proved about. Every field of the result is compared.
 #[test]
 fn rust_search_matches_lean_search() {
-    let Some(bin) = model_binary() else {
-        if std::env::var_os("FBTREE_REQUIRE_LEAN").is_some() {
-            panic!("Lean model binary not found; run `lake build` in lean/");
-        }
-        eprintln!("SKIPPED: Lean model binary not found; run `lake build` in lean/");
-        return;
-    };
+    let Some(bin) = model_binary() else { return };
     let mut rng = Rng(4242);
     let mut trace = String::new();
     let mut expected = Vec::new();

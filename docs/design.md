@@ -186,7 +186,20 @@ A full node that receives one more key is cut evenly, with two exceptions
   rightmost spine and the key goes last), the left node keeps everything and
   the new node starts with one key. Ascending inserts therefore fill nodes to
   100% instead of leaving a trail of half-full ones.
-* The mirror image applies at the very front, for descending inserts.
+* If the key goes to the very front of its level, the left node starts with
+  `B / 8 + 1 = 8` keys and the right one keeps 53 (`MERGE_MAX`, see
+  [Removal](#5-removal)). Descending inserts therefore leave nodes 88% full.
+
+The front is not a mirror image of the back because of workloads that insert
+*and* remove there, such as a priority queue. A map that was built in ascending
+order, or cloned, has a completely full first leaf. If a split at the front left
+the right node full, inserting a new minimum would split that leaf, the next
+`pop_first` would empty the new node and free it, and the insert after that
+would split again. The free slots in the right node absorb such inserts instead.
+
+The same can still happen at the back, but only while the last leaf happens to
+be exactly full. That is the price of filling nodes completely on ascending
+inserts, which are much more common.
 
 ### Ascending fast path
 

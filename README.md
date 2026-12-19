@@ -243,13 +243,14 @@ same routing, split, merge and root-collapse decisions):
 ### 2. Tested: Rust against the Lean model
 
 The model is executable (`lean/Main.lean`). `tests/conformance.rs` replays
-random traces on both sides and requires identical output:
+traces on both sides and requires identical output:
 
 * whole-tree traces: every answer of insert / delete / lookup / rank / select /
   pop, plus the exact **shape** of the tree (which keys are in which node at
-  every level). That is 21 traces and about 190,000 compared outputs at fanout
-  60, and again about 100,000 at fanout 4, where splits and merges happen
-  constantly;
+  every level). That is 21 random traces and about 190,000 compared outputs at
+  fanout 60, and again about 100,000 at fanout 4, where splits and merges happen
+  constantly. One more trace inserts sequential keys and pops them at both ends
+  of the tree, where nodes are split differently;
 * the node search in isolation: every field of the search result and every
   hint, on 6,000 random nodes per fanout.
 

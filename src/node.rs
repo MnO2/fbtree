@@ -842,14 +842,18 @@ pub(crate) unsafe fn subtree_size<V>(n: *const Node<V>) -> usize {
 ///
 /// * `at_back`: the new item is appended at the very end of the whole tree
 ///   level, so keep the left node full (sequential inserts fill nodes 100%).
-/// * `at_front`: mirror image for descending inserts.
+/// * `at_front`: the new item goes to the very front of the level. Keep few
+///   items on the left, so that descending inserts leave well-filled nodes
+///   behind, but enough to give the right node the slack of a merged one
+///   (`MERGE_MAX` items). If the right node stayed full, inserting a new
+///   minimum and popping it again would split and free a node every time.
 /// * otherwise split evenly.
 #[inline]
 pub(crate) fn split_point(at_front: bool, at_back: bool, n: usize) -> usize {
     if at_back {
         n
     } else if at_front {
-        1
+        n / 8 + 1
     } else {
         // (n + 1) / 2
         n.div_ceil(2)

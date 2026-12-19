@@ -185,6 +185,11 @@ fn run(seed: u64, d: Dist, ops: usize, full_check_every: usize) {
     assert_eq!(m.debug_shape(), "[]");
 }
 
+/// Number of leaves, read off the printed shape of the tree.
+fn count_leaves<V>(m: &FbTreeMap<V>) -> usize {
+    m.debug_shape().matches('[').count()
+}
+
 /// Operations per run, scaled down under Miri and at fanout 4.
 fn ops() -> usize {
     if cfg!(miri) {
@@ -231,17 +236,17 @@ fn ascending_and_descending_bulk() {
         assert_eq!(up.rank(&i.to_be_bytes()), Ok(i as usize));
         assert_eq!(up.get_by_rank(i as usize), Some(&i.to_be_bytes()[..]));
     }
-    // Sequential inserts must leave the nodes (almost) full.
-    #[cfg(not(feature = "tiny-nodes"))]
+    // Sequential inserts must leave the nodes well filled: completely in
+    // ascending order, up to the slack of a front split in descending order.
     if !cfg!(miri) {
-        let leaves = up.as_map().debug_shape().matches('[').count();
+        let leaves = count_leaves(up.as_map());
         assert!(
-            leaves <= n as usize / feature_btree::NODE_CAPACITY + 2,
+            leaves <= n as usize / NODE_CAPACITY + 2,
             "ascending inserts left {leaves} leaves"
         );
-        let leaves = down.as_map().debug_shape().matches('[').count();
+        let leaves = count_leaves(down.as_map());
         assert!(
-            leaves <= n as usize / feature_btree::NODE_CAPACITY + 2,
+            leaves <= n as usize / (NODE_CAPACITY - NODE_CAPACITY / 8) + 2,
             "descending inserts left {leaves} leaves"
         );
     }
@@ -259,6 +264,32 @@ fn ascending_and_descending_bulk() {
         }
     }
     assert!(up.is_empty());
+}
+
+/// Inserting a new minimum and popping it again must not split a node every
+/// time. Ascending inserts and `clone` fill the first leaf completely, so the
+/// first insert at the front has to split it, but that split must leave enough
+/// room for the following ones. (Nodes of four keys are too small for that.)
+#[test]
+#[cfg(not(feature = "tiny-nodes"))]
+#[cfg_attr(miri, ignore = "slow, and about speed rather than memory safety")]
+fn churn_at_the_front_does_not_split_every_round() {
+    // Enough keys for the parent of the first leaf to be full as well.
+    let n = 2 * NODE_CAPACITY * NODE_CAPACITY;
+    let built: FbTreeMap<usize> = (1..=n).map(|i| (i.to_be_bytes(), i)).collect();
+    let cloned = built.clone();
+    for (what, mut m) in [("built in ascending order", built), ("cloned", cloned)] {
+        let rounds = 50;
+        let mut splits = 0;
+        for _ in 0..rounds {
+            let before = count_leaves(&m);
+            m.insert(&0usize.to_be_bytes(), 0);
+            splits += usize::from(count_leaves(&m) > before);
+            assert_eq!(m.pop_first().map(|(_, v)| v), Some(0));
+        }
+        m.check_invariants();
+        assert!(splits <= 1, "map {what}: {splits} splits in {rounds} rounds");
+    }
 }
 
 /// A destructor that panics must not keep the remaining values from being

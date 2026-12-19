@@ -55,7 +55,7 @@ structure Params.Valid (P : Params) : Prop where
 /-- Where to cut a full node of `n` items that receives one more: how many of
 the `n + 1` items stay on the left (`split_point` in `node.rs`). -/
 def splitPoint (atFront atBack : Bool) (n : Nat) : Nat :=
-  if atBack then n else if atFront then 1 else (n + 1) / 2
+  if atBack then n else if atFront then n / 8 + 1 else (n + 1) / 2
 
 namespace Tree
 
