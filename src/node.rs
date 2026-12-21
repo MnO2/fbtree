@@ -129,6 +129,8 @@ impl<V> Entry<V> {
     /// `p` must point to a live entry; the returned slice must not outlive it.
     #[inline(always)]
     pub(crate) unsafe fn key<'a>(p: *const Self) -> &'a [u8] {
+        #[cfg(test)]
+        tests::KEY_READS.with(|n| n.set(n.get() + 1));
         // SAFETY: upheld by the caller, see the function contract.
         unsafe { slice::from_raw_parts((p as *const u8).add(Self::KEY_OFFSET), (*p).len as usize) }
     }
@@ -865,7 +867,16 @@ mod tests {
     use super::*;
 
     extern crate std;
+    use crate::FbTreeMap;
+    use std::cell::Cell;
+    use std::format;
     use std::vec::Vec;
+
+    std::thread_local! {
+        /// How often this thread has looked at the key of an entry. Each time
+        /// may be a cache miss, which is what the features are there to avoid.
+        pub(super) static KEY_READS: Cell<usize> = const { Cell::new(0) };
+    }
 
     struct Rng(u64);
     impl Rng {
@@ -944,6 +955,29 @@ mod tests {
         // Zeroed pages are reserved, not touched, and the check reads no key.
         let key = std::vec![0u8; u32::MAX as usize + 1];
         Entry::new(&key, ());
+    }
+
+    /// Finding a key must not read many others on the way, even if all of them
+    /// share a long prefix. A lookup that ignores the hint for the next node, or
+    /// nodes that do not know the prefix of their keys, still give the right
+    /// answer, only several times slower.
+    #[test]
+    fn searches_read_few_keys() {
+        let n = if cfg!(miri) { 80 } else { 20_000 };
+        let keys: Vec<_> = (0..n)
+            .map(|i| format!("https://example.com/users/{:06}/profile", i * 7919 % n))
+            .collect();
+        let m: FbTreeMap<()> = keys.iter().map(|k| (k, ())).collect();
+        let reads_per_key = |search: &dyn Fn(&[u8]) -> bool| {
+            KEY_READS.set(0);
+            assert!(keys.iter().all(|k| search(k.as_bytes())));
+            KEY_READS.get() as f64 / n as f64
+        };
+        let get = reads_per_key(&|k| m.get(k).is_some());
+        let rank = reads_per_key(&|k| m.rank(k).is_ok());
+        // The key itself, and on average one other that has the same feature.
+        assert!(get < 3.0, "{get} keys read per get");
+        assert!(rank < 3.0, "{rank} keys read per rank");
     }
 
     /// The XOR trick of `child_hint` against the byte-wise definition

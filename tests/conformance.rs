@@ -5,9 +5,15 @@
 //! traces on both the Rust tree and the model and requires identical answers
 //! *and identical tree shapes* (which keys sit in which node, at every level).
 //!
-//! Build the model first: `cd lean && lake build`. Without the binary the test
-//! is skipped, unless `FBTREE_REQUIRE_LEAN=1` is set. `FBTREE_LEAN_MODEL` can
-//! point at a model binary in another location.
+//! The tests need the compiled model, so a plain `cargo test` reports them as
+//! ignored. `scripts/verify.py lean` builds the model and runs them. By hand:
+//!
+//! ```text
+//! (cd lean && lake build)
+//! cargo test --test conformance -- --include-ignored
+//! ```
+//!
+//! `FBTREE_LEAN_MODEL` can point at a model binary in another location.
 //!
 //! The trace format is documented at the top of `lean/Main.lean`.
 #![cfg(not(miri))]
@@ -32,21 +38,18 @@ fn opt(k: Option<&[u8]>) -> String {
     }
 }
 
-/// Path of the compiled Lean model. If it has not been built, the calling
-/// test has to skip itself (`None`), unless `FBTREE_REQUIRE_LEAN` is set.
-fn model_binary() -> Option<PathBuf> {
+/// Path of the compiled Lean model. Panics if it has not been built: a test
+/// that was asked for but compares nothing must not pass.
+fn model_binary() -> PathBuf {
     let p = match std::env::var_os("FBTREE_LEAN_MODEL") {
         Some(p) => PathBuf::from(p),
         None => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lean/.lake/build/bin/model"),
     };
-    if p.exists() {
-        return Some(p);
-    }
-    if std::env::var_os("FBTREE_REQUIRE_LEAN").is_some() {
-        panic!("Lean model binary not found; run `lake build` in lean/");
-    }
-    eprintln!("SKIPPED: Lean model binary not found; run `lake build` in lean/");
-    None
+    assert!(
+        p.exists(),
+        "Lean model binary not found; run `lake build` in lean/"
+    );
+    p
 }
 
 /// Builds a trace and the output the Rust implementation produces for it.
@@ -143,8 +146,9 @@ fn compare(bin: &PathBuf, trace: &str, expected: &[String], what: &str) {
 /// Whole-tree conformance: every answer and every recorded tree shape must
 /// match the model, on three seeds for each of the seven key distributions.
 #[test]
+#[ignore = "needs the Lean model, see scripts/verify.py"]
 fn rust_matches_lean_model() {
-    let Some(bin) = model_binary() else { return };
+    let bin = model_binary();
     let tiny = cfg!(fbtree_tiny_nodes);
     let (ops, shape_every) = if tiny { (4000, 5) } else { (9000, 150) };
     let mut traces = 0;
@@ -167,6 +171,7 @@ fn rust_matches_lean_model() {
 /// of a level decide the shape of the tree. Random keys seldom cause one, and
 /// at fanout 60 hardly ever above the leaves.
 #[test]
+#[ignore = "needs the Lean model, see scripts/verify.py"]
 fn rust_matches_lean_model_at_both_ends() {
     #[derive(Clone, Copy)]
     enum Op {
@@ -176,7 +181,7 @@ fn rust_matches_lean_model_at_both_ends() {
     }
     use Op::*;
 
-    let Some(bin) = model_binary() else { return };
+    let bin = model_binary();
     let b = feature_btree::NODE_CAPACITY as u32;
     // More keys than fit below a single inner node: at least three levels.
     let n = (b * b + 3 * b).max(300);
@@ -232,8 +237,9 @@ fn lcp(a: &[u8], b: &[u8]) -> usize {
 /// `FbTree.search` / `FbTree.childHint`, the functions `search_spec` and
 /// `childHint_valid` are proved about. Every field of the result is compared.
 #[test]
+#[ignore = "needs the Lean model, see scripts/verify.py"]
 fn rust_search_matches_lean_search() {
-    let Some(bin) = model_binary() else { return };
+    let bin = model_binary();
     let mut rng = Rng(4242);
     let mut trace = String::new();
     let mut expected = Vec::new();

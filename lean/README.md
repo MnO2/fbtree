@@ -92,12 +92,12 @@ runs are the definitions the theorems above are about.
 [`tests/conformance.rs`](../tests/conformance.rs) generates traces, replays
 them on the Rust tree and on this model, and requires identical
 output: every answer, and the exact shape of the tree (which keys sit in which
-node at every level). From the repository root:
+node at every level). A plain `cargo test` reports these tests as ignored, since
+they need the compiled model. From the repository root:
 
 ```sh
-FBTREE_REQUIRE_LEAN=1 cargo test --test conformance
-FBTREE_REQUIRE_LEAN=1 RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --test conformance
+scripts/verify.py lean
 ```
 
-Without `FBTREE_REQUIRE_LEAN` the tests skip themselves when the model binary
-has not been built.
+This checks the proofs and the axioms, builds the model, and runs the
+conformance tests at both fanouts.

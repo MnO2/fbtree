@@ -235,3 +235,57 @@ pub fn search_probe(keys: &[&[u8]], prefix_len: usize, probe: &[u8], q: usize) -
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern crate std;
+    use std::format;
+
+    /// Requires the common prefix recorded in every node below `n` to be the
+    /// longest one its keys share.
+    ///
+    /// # Safety
+    /// `n` must be the root of a subtree of live nodes and entries.
+    unsafe fn check_prefixes<V>(n: *const Node<V>) {
+        // SAFETY: `n` is a live node.
+        unsafe {
+            let len = (*n).len as usize;
+            let longest = lcp(key_at(n, 0), key_at(n, len - 1));
+            assert_eq!((*n).prefix_len as usize, longest, "height {}", (*n).height);
+            if (*n).height > 0 {
+                for i in 0..len {
+                    check_prefixes((*(n as *const Inner<V>)).children[i]);
+                }
+            }
+        }
+    }
+
+    /// As long as nothing is removed, every node knows the longest prefix of its
+    /// keys. This is about speed only, which is why `check_invariants` does not
+    /// ask for it: with a shorter prefix the features tell fewer keys apart, and
+    /// a search has to dereference more of them.
+    #[test]
+    fn inserts_keep_the_longest_prefix() {
+        let n = if cfg!(miri) { 80 } else { 20_000u64 };
+        let orders: [fn(u64, u64) -> u64; 3] = [
+            |i, _| i,
+            |i, n| n - 1 - i,
+            // Coprime to both values of `n`, so this visits every key once.
+            |i, n| i * 7919 % n,
+        ];
+        for order in orders {
+            let mut m = FbTreeMap::new();
+            for i in 0..n {
+                let i = order(i, n);
+                let key = format!("https://example.com/{}/item/{i:06}/view", i % 7);
+                m.insert(key.as_bytes(), i);
+            }
+            assert_eq!(m.len(), n as usize);
+            m.check_invariants();
+            // SAFETY: the map is not empty, and all its nodes are live.
+            unsafe { check_prefixes(m.root) };
+        }
+    }
+}

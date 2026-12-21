@@ -262,6 +262,12 @@ traces on both sides and requires identical output:
   function checks the hypotheses of the Lean theorems on the real data
   structure, plus the leaf chain. All iterators, the mutable ones included, are
   consumed from both ends and with every kind of range bound.
+* Costs that can be counted, so that a change that only makes the tree slower
+  does not go unnoticed: how many keys a search reads, how full the nodes are
+  after inserts and removals, how often churn at the front splits a node, and
+  that every allocation is an entry or a node of the tree.
+* Mutation tests: each of several hundred deliberate mistakes in the code has to
+  make a test fail, see [Building and testing](#building-and-testing).
 * Miri (Stacked Borrows with strict provenance at both fanouts, Tree Borrows at
   the default fanout): no undefined behaviour and no leaks in the unsafe code on
   the tested paths.
@@ -308,6 +314,7 @@ src/
   debug.rs        check_invariants and the hooks used by the tests
 tests/
   model.rs        differential tests against std's BTreeMap
+  cost.rs         allocations and nodes, counted
   conformance.rs  Rust against the executable Lean model
   common/         deterministic RNG and key generators
 benches/
@@ -321,39 +328,67 @@ docs/
   design.md       how the data structure works
   benchmarks.md   methodology and full results
 lean/             Lean 4 model, proofs and executable model (see lean/README.md)
+scripts/
+  verify.py       runs all checks; CI runs the same script
+  mutants.py      the mutation tests
 ```
 
 ## Building and testing
 
 ```sh
-cargo test                                      # unit, differential, doc tests
-RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test  # the same at fanout 4
+cargo test             # unit, differential and doc tests
+scripts/verify.py      # everything
+scripts/verify.py test # one group of checks
 ```
 
-The test profile is optimised but keeps debug assertions and overflow checks,
-which `cargo test --release` leaves out.
+`cargo test` needs nothing but Rust. It reports the comparison with the Lean
+model as ignored, because that needs the model.
 
-The Lean side needs [elan](https://github.com/leanprover/elan); Lean 4.36.0 is
-pinned in `lean/lean-toolchain`.
+`scripts/verify.py` runs all the checks there are, and
+[CI](.github/workflows/ci.yml) runs the same script on every push:
+
+| Group | Check |
+|---|---|
+| `test` | rustfmt |
+| `test` | Clippy at fanout 60 |
+| `test` | Clippy at fanout 4 |
+| `test` | tests at fanout 60, with debug assertions |
+| `test` | tests at fanout 4, with debug assertions |
+| `test` | tests at fanout 60, release build |
+| `test` | examples run |
+| `test` | documentation builds without warnings |
+| `test` | the README and CI match this list |
+| `msrv` | the library builds with Rust 1.77 |
+| `lean` | Lean proofs, no `sorry` |
+| `lean` | axioms behind the main theorems |
+| `lean` | Rust against the Lean model, fanout 60 |
+| `lean` | Rust against the Lean model, fanout 4 |
+| `miri` | Miri, Stacked Borrows, fanout 60 |
+| `miri` | Miri, Stacked Borrows, fanout 4 |
+| `miri` | Miri, Tree Borrows, fanout 60 |
+| `mutants` | tests notice deliberate mistakes in the code |
+
+A missing tool, a check that finds nothing to look at and a test that nothing
+runs are all failures; nothing is skipped silently. The script needs Python 3.8,
+Rust 1.77 and a nightly toolchain with Miri next to the stable one, and
+[elan](https://github.com/leanprover/elan) for Lean 4.36.0, which is pinned in
+`lean/lean-toolchain`.
+
+The last group, `mutants`, tests the tests. It makes several hundred small
+changes to the code, one at a time: it leaves out a statement, inverts a
+condition or lets a function abort when it is called. For each of them some test
+has to fail. The few exceptions are listed in `scripts/mutants-expected.txt`, with
+the reason why each of them is harmless.
+
+"Fanout 4" is a build with `RUSTFLAGS="--cfg fbtree_tiny_nodes"`, where nodes hold
+4 keys instead of 60, so that short tests split and merge nodes at every level.
+
+The benchmarks are separate:
 
 ```sh
-(cd lean && lake build)                     # check the proofs, build the model
-(cd lean && lake env lean Audit.lean)       # check the axioms behind each theorem
-FBTREE_REQUIRE_LEAN=1 cargo test --test conformance
-FBTREE_REQUIRE_LEAN=1 RUSTFLAGS="--cfg fbtree_tiny_nodes" cargo test --test conformance
-```
-
-Without the model binary the conformance tests skip themselves, unless
-`FBTREE_REQUIRE_LEAN` is set.
-
-```sh
-MIRIFLAGS=-Zmiri-strict-provenance cargo +nightly miri test --lib --test model
 cargo bench --bench throughput -- 5000000
 cargo bench --bench memory
 ```
-
-[CI](.github/workflows/ci.yml) runs all of the above except the benchmarks on
-every push.
 
 ## License
 

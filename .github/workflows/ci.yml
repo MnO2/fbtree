@@ -16,12 +16,13 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
 
-# Asking for bash by name turns on `pipefail`. The default shell lacks it, so a
-# command that fails on the left of a pipe would go unnoticed.
 defaults:
   run:
     shell: bash
 
+# Every job installs its tools and then runs one group of checks. What is checked
+# is defined in scripts/verify.py, which also requires that no group is missing
+# here.
 jobs:
   test:
     name: test (${{ matrix.os }})
@@ -37,32 +38,8 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
-      - name: Format
-        run: cargo fmt --check
-      - name: Clippy (fanout 60)
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Clippy (fanout 4)
-        run: cargo clippy --all-targets -- -D warnings
-        env:
-          RUSTFLAGS: --cfg fbtree_tiny_nodes
-      # The test profile has debug assertions and overflow checks, the release
-      # profile does not. Both have to work.
-      - name: Test (fanout 60)
-        run: cargo test
-      - name: Test (fanout 4)
-        run: cargo test
-        env:
-          RUSTFLAGS: --cfg fbtree_tiny_nodes
-      - name: Test (fanout 60, release)
-        run: cargo test --release
-      - name: Examples
-        run: |
-          cargo run --release --example leaderboard
-          cargo run --release --example prefix_scan
-      - name: Docs
-        run: cargo doc --no-deps
-        env:
-          RUSTDOCFLAGS: -D warnings
+      - name: Verify
+        run: scripts/verify.py test
 
   msrv:
     name: msrv (1.77)
@@ -71,8 +48,8 @@ jobs:
       - uses: actions/checkout@v5
       - name: Install Rust 1.77
         run: rustup toolchain install 1.77 --profile minimal
-      - name: Check the library
-        run: cargo +1.77 check --lib
+      - name: Verify
+        run: scripts/verify.py msrv
 
   lean:
     name: lean proofs and conformance
@@ -83,40 +60,33 @@ jobs:
         run: |
           curl -sSf https://elan.lean-lang.org/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Check the proofs and build the model
-        working-directory: lean
-        run: lake build
-      - name: Axiom audit
-        working-directory: lean
-        run: lake env lean Audit.lean
       - name: Install Rust
         run: |
           rustup toolchain install stable --profile minimal
           rustup default stable
-      - name: Conformance (fanout 60)
-        run: cargo test --test conformance -- --nocapture
-        env:
-          FBTREE_REQUIRE_LEAN: 1
-      - name: Conformance (fanout 4)
-        run: cargo test --test conformance -- --nocapture
-        env:
-          FBTREE_REQUIRE_LEAN: 1
-          RUSTFLAGS: --cfg fbtree_tiny_nodes
+      - name: Verify
+        run: scripts/verify.py lean
 
   miri:
     name: miri
     runs-on: ubuntu-latest
-    env:
-      MIRIFLAGS: -Zmiri-strict-provenance
     steps:
       - uses: actions/checkout@v5
       - name: Install Miri
         run: |
           rustup toolchain install nightly --profile minimal --component miri --allow-downgrade
           cargo +nightly miri setup
-      - name: Miri (fanout 60)
-        run: cargo +nightly miri test --lib --test model
-      - name: Miri (fanout 4)
-        run: cargo +nightly miri test --lib --test model
-        env:
-          RUSTFLAGS: --cfg fbtree_tiny_nodes
+      - name: Verify
+        run: scripts/verify.py miri
+
+  mutants:
+    name: mutation tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - name: Verify
+        run: scripts/verify.py mutants

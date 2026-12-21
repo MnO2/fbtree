@@ -10,9 +10,9 @@ documentation = "https://docs.rs/feature-btree"
 readme = "README.md"
 keywords = ["btree", "b-plus-tree", "ordered-map", "sorted-set", "rank"]
 categories = ["data-structures", "no-std"]
-# The Lean sources ship with the crate; their build output and the CI
-# configuration do not.
-exclude = ["lean/.lake", ".github/"]
+# The Lean sources ship with the crate; their build output, the CI configuration
+# and the script that CI runs do not.
+exclude = ["lean/.lake", ".github/", "scripts/"]
 
 [lints.rust]
 # INTERNAL, testing only: building with RUSTFLAGS="--cfg fbtree_tiny_nodes"
