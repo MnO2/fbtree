@@ -166,7 +166,8 @@ def write_copy(root, copy):
 
 def build(copy, target, flags):
     """Builds the tests; returns (executable, name of the test) for each."""
-    env = dict(os.environ, CARGO_TARGET_DIR=target, RUSTFLAGS=flags)
+    # Colours would get in the way of finding the executables in the output.
+    env = dict(os.environ, CARGO_TARGET_DIR=target, RUSTFLAGS=flags, CARGO_TERM_COLOR="never")
     # The conformance tests are left out: they need the Lean model.
     command = ["cargo", "test", "--no-run", "--lib", "--test", "cost", "--test", "model"]
     done = subprocess.run(command, cwd=copy, env=env, capture_output=True, text=True)

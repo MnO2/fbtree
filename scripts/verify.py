@@ -52,8 +52,9 @@ def rust_files(directory):
 
 def sh(*command, target=None, flags="", cwd=ROOT, **env):
     """Runs a command and returns its output, stderr included."""
-    # Without the last one, rustup may download a missing toolchain unasked.
-    env = dict(os.environ, RUSTFLAGS=flags, **env, RUSTUP_AUTO_INSTALL="0")
+    # The checks read the output, so it must not contain colours. And rustup must
+    # not download a missing toolchain unasked.
+    env = dict(os.environ, RUSTFLAGS=flags, **env, CARGO_TERM_COLOR="never", RUSTUP_AUTO_INSTALL="0")
     if target:
         env["CARGO_TARGET_DIR"] = os.path.join(WORK, target)
     try:
