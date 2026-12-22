@@ -7,12 +7,12 @@ src/node.rs | new | delete | handle_alloc_error(layout); | the tests cannot make
 
 # Slots at and beyond `len` are never read. They are cleared so that a stale
 # pointer does not stay around.
-src/node.rs | leaf_remove_key | delete | *keys.add(len - 1) = ptr::null_mut(); | clears an unused slot
+src/node.rs | remove_key | delete | *keys.add(len - 1) = ptr::null_mut(); | clears an unused slot
 src/node.rs | inner_remove_slot | delete | *children.add(len - 1) = ptr::null_mut(); | clears an unused slot
 src/node.rs | inner_remove_slot | delete | *sizes.add(len - 1) = 0; | clears an unused slot
 src/node.rs | move_tail | delete | *keys_ptr(src).add(i) = ptr::null_mut(); | clears an unused slot
-src/node.rs | move_tail | delete | *sc.add(i) = ptr::null_mut(); | clears an unused slot
-src/node.rs | move_tail | delete | *ss.add(i) = 0; | clears an unused slot
+src/node.rs | move_tail | delete | *children_ptr(si).add(i) = ptr::null_mut(); | clears an unused slot
+src/node.rs | move_tail | delete | *sizes_ptr(si).add(i) = 0; | clears an unused slot
 src/node.rs | append_node | delete | (*right).len = 0; | every caller frees `right` next
 
 # `move_tail` leaves both nodes with a valid prefix. Its callers go on to compute

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+* `range` and `range_mut` find their two ends with two descents of the tree
+  instead of four.
+* `count`, `last` and `nth` on the borrowing iterators no longer go through the
+  entries one by one.
+
 ## 0.2.0
 
 The types and functions of the crate are the same as in 0.1.0. This is a

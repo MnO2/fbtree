@@ -18,8 +18,6 @@ struct Walk<V> {
     prev_leaf: *mut Leaf<V>,
     /// Greatest key seen so far.
     prev_key: *mut Entry<V>,
-    /// Number of entries seen so far.
-    count: usize,
 }
 
 impl<V> FbTreeMap<V> {
@@ -42,7 +40,6 @@ impl<V> FbTreeMap<V> {
             leaf: self.head,
             prev_leaf: ptr::null_mut(),
             prev_key: ptr::null_mut(),
-            count: 0,
         };
         // SAFETY: read-only walk over live nodes.
         unsafe {
@@ -152,7 +149,6 @@ unsafe fn check_node<V>(n: *mut Node<V>, w: &mut Walk<V>) -> usize {
             w.prev_leaf = leaf;
             w.leaf = (*leaf).next;
             w.prev_key = last_key(n);
-            w.count += len;
             return len;
         }
         let inner = n as *mut Inner<V>;

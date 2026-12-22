@@ -5,7 +5,7 @@ use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::ptr;
 
-use crate::map::free_nodes_only;
+use crate::map::{free_nodes_only, Pos};
 use crate::node::{Entry, Leaf, Node};
 
 /// A double-ended cursor pair over the leaf chain.
@@ -29,13 +29,15 @@ impl<V> Clone for RawRange<V> {
 }
 
 impl<V> RawRange<V> {
-    pub(crate) fn empty() -> Self {
+    /// The entries from `front` up to, but not including, `back`; none if
+    /// `back` does not come after `front`. Both are positions in one tree.
+    pub(crate) fn between(front: Pos<V>, back: Pos<V>) -> Self {
         RawRange {
-            front: ptr::null_mut(),
-            front_idx: 0,
-            back: ptr::null_mut(),
-            back_idx: 0,
-            remaining: 0,
+            front: front.leaf,
+            front_idx: front.idx,
+            back: back.leaf,
+            back_idx: back.idx,
+            remaining: back.rank.saturating_sub(front.rank),
         }
     }
 
@@ -78,6 +80,29 @@ impl<V> RawRange<V> {
             self.back_idx -= 1;
             self.remaining -= 1;
             *(*self.back).base.keys.get_unchecked(self.back_idx)
+        }
+    }
+
+    /// Leaves out the next `n` entries from the front, or all of them if there
+    /// are not that many. Goes from leaf to leaf and does not look at entries.
+    ///
+    /// # Safety
+    /// Same as [`RawRange::next`].
+    #[inline]
+    unsafe fn skip(&mut self, n: usize) {
+        if n >= self.remaining {
+            self.remaining = 0;
+            return;
+        }
+        self.remaining -= n;
+        self.front_idx += n;
+        // SAFETY: there is still an entry at or after the front cursor, so the
+        // chain does not end before the leaf that holds it.
+        unsafe {
+            while self.front_idx >= (*self.front).base.len as usize {
+                self.front_idx -= (*self.front).base.len as usize;
+                self.front = (*self.front).next;
+            }
         }
     }
 }
@@ -129,6 +154,21 @@ impl<'a, V> Iterator for Iter<'a, V> {
 
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.raw.remaining, Some(self.raw.remaining))
+    }
+
+    fn count(self) -> usize {
+        self.raw.remaining
+    }
+
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        // SAFETY: as in `next`.
+        unsafe { self.raw.skip(n) };
+        self.next()
     }
 }
 
@@ -190,6 +230,21 @@ impl<'a, V> Iterator for IterMut<'a, V> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.raw.remaining, Some(self.raw.remaining))
     }
+
+    fn count(self) -> usize {
+        self.raw.remaining
+    }
+
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        // SAFETY: as in `next`.
+        unsafe { self.raw.skip(n) };
+        self.next()
+    }
 }
 
 impl<V> DoubleEndedIterator for IterMut<'_, V> {
@@ -228,6 +283,16 @@ impl<'a, V> Iterator for Keys<'a, V> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.0.size_hint()
     }
+    fn count(self) -> usize {
+        self.0.count()
+    }
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.0.nth(n).map(|(k, _)| k)
+    }
 }
 
 impl<V> DoubleEndedIterator for Keys<'_, V> {
@@ -258,6 +323,16 @@ impl<'a, V> Iterator for Values<'a, V> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.0.size_hint()
     }
+    fn count(self) -> usize {
+        self.0.count()
+    }
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.0.nth(n).map(|(_, v)| v)
+    }
 }
 
 impl<V> DoubleEndedIterator for Values<'_, V> {
@@ -281,6 +356,16 @@ impl<'a, V> Iterator for ValuesMut<'a, V> {
     }
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.0.size_hint()
+    }
+    fn count(self) -> usize {
+        self.0.count()
+    }
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.0.nth(n).map(|(_, v)| v)
     }
 }
 

@@ -134,6 +134,16 @@ impl<'a> Iterator for Iter<'a> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.0.size_hint()
     }
+    fn count(self) -> usize {
+        self.0.count()
+    }
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+    #[inline]
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.0.nth(n)
+    }
 }
 
 impl DoubleEndedIterator for Iter<'_> {

@@ -503,6 +503,26 @@ unsafe fn feats_ptr<V>(n: *mut Node<V>) -> *mut u32 {
     unsafe { ptr::addr_of_mut!((*n).feats) as *mut u32 }
 }
 
+/// Pointer to `children[0]`, derived without creating a reference to the array.
+///
+/// # Safety
+/// `n` must point to a live inner node.
+#[inline(always)]
+unsafe fn children_ptr<V>(n: *mut Inner<V>) -> *mut *mut Node<V> {
+    // SAFETY: upheld by the caller, see the function contract.
+    unsafe { ptr::addr_of_mut!((*n).children) as *mut *mut Node<V> }
+}
+
+/// Pointer to `sizes[0]`, derived without creating a reference to the array.
+///
+/// # Safety
+/// `n` must point to a live inner node.
+#[inline(always)]
+unsafe fn sizes_ptr<V>(n: *mut Inner<V>) -> *mut usize {
+    // SAFETY: upheld by the caller, see the function contract.
+    unsafe { ptr::addr_of_mut!((*n).sizes) as *mut usize }
+}
+
 /// Sets the prefix length and the inline copy of the prefix tail. `sample` is
 /// any byte string that starts with the new prefix. Features are not touched.
 ///
@@ -660,14 +680,15 @@ pub(crate) unsafe fn leaf_insert_key<V>(n: *mut Node<V>, i: usize, e: *mut Entry
     }
 }
 
-/// Removes `keys[i]` from a leaf. The entry itself is not freed, and the
-/// prefix is left as it is: a prefix shared by more keys is still shared by
-/// fewer.
+/// Removes `keys[i]` and its feature from a node of either kind; for an inner
+/// node [`inner_remove_slot`] takes care of the rest of the slot. The entry
+/// itself is not freed, and the prefix is left as it is: a prefix shared by
+/// more keys is still shared by fewer.
 ///
 /// # Safety
 /// `n` must point to a live node and `i < len`.
 #[inline(always)]
-pub(crate) unsafe fn leaf_remove_key<V>(n: *mut Node<V>, i: usize) {
+pub(crate) unsafe fn remove_key<V>(n: *mut Node<V>, i: usize) {
     // SAFETY: upheld by the caller, see the function contract.
     unsafe {
         let len = (*n).len as usize;
@@ -701,10 +722,10 @@ pub(crate) unsafe fn inner_insert_slot<V>(
     unsafe {
         let n = inner as *mut Node<V>;
         let len = (*n).len as usize;
-        let children = ptr::addr_of_mut!((*inner).children) as *mut *mut Node<V>;
+        let children = children_ptr(inner);
         ptr::copy(children.add(i), children.add(i + 1), len - i);
         *children.add(i) = child;
-        let sizes = ptr::addr_of_mut!((*inner).sizes) as *mut usize;
+        let sizes = sizes_ptr(inner);
         ptr::copy(sizes.add(i), sizes.add(i + 1), len - i);
         *sizes.add(i) = size;
         open_key_gap(n, i, anchor);
@@ -721,13 +742,13 @@ pub(crate) unsafe fn inner_remove_slot<V>(inner: *mut Inner<V>, i: usize) {
     unsafe {
         let n = inner as *mut Node<V>;
         let len = (*n).len as usize;
-        let children = ptr::addr_of_mut!((*inner).children) as *mut *mut Node<V>;
+        let children = children_ptr(inner);
         ptr::copy(children.add(i + 1), children.add(i), len - i - 1);
         *children.add(len - 1) = ptr::null_mut();
-        let sizes = ptr::addr_of_mut!((*inner).sizes) as *mut usize;
+        let sizes = sizes_ptr(inner);
         ptr::copy(sizes.add(i + 1), sizes.add(i), len - i - 1);
         *sizes.add(len - 1) = 0;
-        leaf_remove_key(n, i);
+        remove_key(n, i);
     }
 }
 
@@ -754,15 +775,11 @@ pub(crate) unsafe fn move_tail<V>(src: *mut Node<V>, from: usize, dst: *mut Node
         }
         if (*src).height > 0 {
             let (si, di) = (src as *mut Inner<V>, dst as *mut Inner<V>);
-            let sc = ptr::addr_of_mut!((*si).children) as *mut *mut Node<V>;
-            let dc = ptr::addr_of_mut!((*di).children) as *mut *mut Node<V>;
-            ptr::copy_nonoverlapping(sc.add(from), dc, cnt);
-            let ss = ptr::addr_of_mut!((*si).sizes) as *mut usize;
-            let ds = ptr::addr_of_mut!((*di).sizes) as *mut usize;
-            ptr::copy_nonoverlapping(ss.add(from), ds, cnt);
+            ptr::copy_nonoverlapping(children_ptr(si).add(from), children_ptr(di), cnt);
+            ptr::copy_nonoverlapping(sizes_ptr(si).add(from), sizes_ptr(di), cnt);
             for i in from..len {
-                *sc.add(i) = ptr::null_mut();
-                *ss.add(i) = 0;
+                *children_ptr(si).add(i) = ptr::null_mut();
+                *sizes_ptr(si).add(i) = 0;
             }
         }
         (*dst).prefix_len = (*src).prefix_len;
@@ -805,16 +822,8 @@ pub(crate) unsafe fn append_node<V>(left: *mut Node<V>, right: *mut Node<V>) {
         ptr::copy_nonoverlapping(feats_ptr(right), feats_ptr(left).add(ll), rl);
         if (*left).height > 0 {
             let (li, ri) = (left as *mut Inner<V>, right as *mut Inner<V>);
-            ptr::copy_nonoverlapping(
-                ptr::addr_of!((*ri).children) as *const *mut Node<V>,
-                (ptr::addr_of_mut!((*li).children) as *mut *mut Node<V>).add(ll),
-                rl,
-            );
-            ptr::copy_nonoverlapping(
-                ptr::addr_of!((*ri).sizes) as *const usize,
-                (ptr::addr_of_mut!((*li).sizes) as *mut usize).add(ll),
-                rl,
-            );
+            ptr::copy_nonoverlapping(children_ptr(ri), children_ptr(li).add(ll), rl);
+            ptr::copy_nonoverlapping(sizes_ptr(ri), sizes_ptr(li).add(ll), rl);
         }
         (*left).len = (ll + rl) as u16;
         (*right).len = 0;
@@ -978,6 +987,24 @@ mod tests {
         // The key itself, and on average one other that has the same feature.
         assert!(get < 3.0, "{get} keys read per get");
         assert!(rank < 3.0, "{rank} keys read per rank");
+    }
+
+    /// Counting the entries of an iterator, taking its last one or moving ahead
+    /// must not look at the entries in between.
+    #[test]
+    fn iterators_do_not_read_what_they_leave_out() {
+        let n = 10 * B;
+        let mut m: FbTreeMap<usize> = (0..n).map(|i| (i.to_be_bytes(), i)).collect();
+        KEY_READS.set(0);
+        assert_eq!(m.iter().count(), n);
+        assert_eq!(m.iter_mut().count(), n);
+        assert_eq!(KEY_READS.get(), 0);
+        // The entry that is returned, and no other.
+        assert_eq!(m.iter().last().map(|(_, v)| *v), Some(n - 1));
+        assert_eq!(m.iter().nth(n - 2).map(|(_, v)| *v), Some(n - 2));
+        assert_eq!(m.iter_mut().last().map(|(_, v)| *v), Some(n - 1));
+        assert_eq!(m.iter_mut().nth(n - 2).map(|(_, v)| *v), Some(n - 2));
+        assert_eq!(KEY_READS.get(), 4);
     }
 
     /// The XOR trick of `child_hint` against the byte-wise definition

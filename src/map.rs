@@ -630,7 +630,7 @@ impl<V> FbTreeMap<V> {
             };
             if leaf {
                 let e = (*n).keys[idx];
-                leaf_remove_key(n, idx);
+                remove_key(n, idx);
                 return e;
             }
             let inner = n as *mut Inner<V>;
@@ -777,6 +777,30 @@ impl<V> FbTreeMap<V> {
         }
     }
 
+    /// Position of the first entry whose key is `> key`.
+    fn seek_after(&self, key: &[u8]) -> Pos<V> {
+        let pos = self.seek(key);
+        if !pos.eq {
+            return pos;
+        }
+        Pos {
+            idx: pos.idx + 1,
+            rank: pos.rank + 1,
+            eq: false,
+            ..pos
+        }
+    }
+
+    /// The position of the first entry.
+    fn start_pos(&self) -> Pos<V> {
+        Pos {
+            leaf: self.head,
+            idx: 0,
+            rank: 0,
+            eq: false,
+        }
+    }
+
     /// The one-past-the-end position.
     pub(crate) fn end_pos(&self) -> Pos<V> {
         let idx = if self.tail.is_null() {
@@ -855,37 +879,9 @@ impl<V> FbTreeMap<V> {
     // Iteration
     // -----------------------------------------------------------------
 
-    /// Cursor pair over the entries with ranks `start..end`
-    /// (`start <= end <= len`).
-    pub(crate) fn raw_range(&self, start: usize, end: usize) -> RawRange<V> {
-        debug_assert!(start <= end && end <= self.len);
-        if start == end {
-            return RawRange::empty();
-        }
-        let f = self.seek_rank(start);
-        let b = self.seek_rank(end);
-        RawRange {
-            front: f.leaf,
-            front_idx: f.idx,
-            back: b.leaf,
-            back_idx: b.idx,
-            remaining: end - start,
-        }
-    }
-
     /// Cursor pair over all entries, without descending the tree.
     fn raw_all(&self) -> RawRange<V> {
-        if self.len == 0 {
-            return RawRange::empty();
-        }
-        let e = self.end_pos();
-        RawRange {
-            front: self.head,
-            front_idx: 0,
-            back: e.leaf,
-            back_idx: e.idx,
-            remaining: self.len,
-        }
+        RawRange::between(self.start_pos(), self.end_pos())
     }
 
     /// Iterates over all entries in ascending key order.
@@ -913,30 +909,24 @@ impl<V> FbTreeMap<V> {
         ValuesMut(self.iter_mut())
     }
 
-    /// Translates a key range into the half-open rank range `start..end` it
-    /// covers. An inverted range comes back empty (`end == start`).
-    fn key_range_ranks<K, R>(&self, range: &R) -> (usize, usize)
+    /// Cursor pair over the entries whose keys fall in `range`: one descent
+    /// per bound. An inverted range comes back empty.
+    fn raw_range<K, R>(&self, range: &R) -> RawRange<V>
     where
         K: AsRef<[u8]> + ?Sized,
         R: RangeBounds<K>,
     {
-        let start = match range.start_bound() {
-            Bound::Unbounded => 0,
-            Bound::Included(k) => self.seek(k.as_ref()).rank,
-            Bound::Excluded(k) => {
-                let p = self.seek(k.as_ref());
-                p.rank + p.eq as usize
-            }
+        let front = match range.start_bound() {
+            Bound::Unbounded => self.start_pos(),
+            Bound::Included(k) => self.seek(k.as_ref()),
+            Bound::Excluded(k) => self.seek_after(k.as_ref()),
         };
-        let end = match range.end_bound() {
-            Bound::Unbounded => self.len,
-            Bound::Excluded(k) => self.seek(k.as_ref()).rank,
-            Bound::Included(k) => {
-                let p = self.seek(k.as_ref());
-                p.rank + p.eq as usize
-            }
+        let back = match range.end_bound() {
+            Bound::Unbounded => self.end_pos(),
+            Bound::Excluded(k) => self.seek(k.as_ref()),
+            Bound::Included(k) => self.seek_after(k.as_ref()),
         };
-        (start, end.max(start))
+        RawRange::between(front, back)
     }
 
     /// Iterates over the entries whose keys fall in `range`, in ascending
@@ -953,8 +943,7 @@ impl<V> FbTreeMap<V> {
         K: AsRef<[u8]> + ?Sized,
         R: RangeBounds<K>,
     {
-        let (s, e) = self.key_range_ranks(&range);
-        Iter::new(self.raw_range(s, e))
+        Iter::new(self.raw_range(&range))
     }
 
     /// Like [`range`](Self::range) with mutable values.
@@ -963,8 +952,7 @@ impl<V> FbTreeMap<V> {
         K: AsRef<[u8]> + ?Sized,
         R: RangeBounds<K>,
     {
-        let (s, e) = self.key_range_ranks(&range);
-        IterMut::new(self.raw_range(s, e))
+        IterMut::new(self.raw_range(&range))
     }
 
     /// Iterates over the entries whose ranks fall in `range` (clamped to
@@ -981,9 +969,8 @@ impl<V> FbTreeMap<V> {
             Bound::Excluded(&e) => e,
             Bound::Included(&e) => e.saturating_add(1),
         }
-        .min(self.len)
-        .max(start);
-        Iter::new(self.raw_range(start, end))
+        .min(self.len);
+        Iter::new(RawRange::between(self.seek_rank(start), self.seek_rank(end)))
     }
 }
 

@@ -248,10 +248,15 @@ Leaves form a doubly linked list. An iterator is a pair of cursors into that
 list plus the number of entries left to yield (`RawRange`); the count alone
 decides when it is exhausted, so the two cursors never have to be compared.
 
-Ranges are resolved through ranks: `range(a..b)` computes the ranks of both
-bounds and then seeks to those two positions. That is four descents up front,
-in return for which every iterator knows its exact length (`ExactSizeIterator`)
-and is double-ended at no extra cost.
+`range(a..b)` descends once per bound. Each descent yields a position in a leaf
+together with its rank, and the difference of the two ranks is the number of
+entries in between. That is why every iterator knows its exact length
+(`ExactSizeIterator`) and is double-ended at no extra cost. `range_by_rank` does
+the same with positions found by rank.
+
+`count` and `last` therefore do not walk the range, and `nth` goes from leaf to
+leaf. Only the owning iterator steps through every entry, since it has to free
+them.
 
 ## 8. Invariants
 
@@ -307,7 +312,9 @@ what the Lean proofs do and do not say about this code.
 | `pop_first`, `pop_last` | `h` nodes visited without a search |
 | `get_by_rank` | `h` nodes, scanning up to `B` sizes in each |
 | `first_key_value`, `last_key_value` | `O(1)` |
-| `range`, `range_by_rank` | up to four descents, then `O(1)` per entry |
+| `range`, `range_by_rank` | one descent per bound, then `O(1)` per entry |
+| `count`, `last` on a borrowing iterator | `O(1)` |
+| `nth(k)` on a borrowing iterator | `O(k / B)` |
 | `iter` | `O(1)` to create, `O(1)` per entry |
 | `clone` | `n` ascending inserts (the result is fully packed) |
 

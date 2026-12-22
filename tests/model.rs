@@ -56,6 +56,39 @@ where
     front
 }
 
+/// Compares the methods that do not go through all items one by one with those
+/// of a plain vector: one of `count`, `last` and `nth` per call, at random.
+fn check_shortcuts<T: PartialEq + std::fmt::Debug>(
+    rng: &mut Rng,
+    mut got: impl DoubleEndedIterator<Item = T> + ExactSizeIterator,
+    want: impl Iterator<Item = T>,
+) {
+    let mut want = want.collect::<Vec<_>>().into_iter();
+    // The cursors need not be at the ends, nor in different leaves.
+    for _ in 0..rng.below(3) {
+        assert_eq!((got.next(), got.next_back()), (want.next(), want.next_back()));
+    }
+    match rng.below(4) {
+        0 => assert_eq!(got.count(), want.len()),
+        1 => assert_eq!(got.last(), want.next_back()),
+        _ => loop {
+            // From one step to several leaves, and now and then past the end.
+            let limits = [2, 2 * NODE_CAPACITY, want.len() + 2];
+            let limit = limits[rng.below(3) as usize];
+            let n = rng.below(limit as u64) as usize;
+            let (g, w) = (got.nth(n), want.nth(n));
+            assert_eq!((&g, got.len()), (&w, want.len()), "nth({n})");
+            if g.is_none() {
+                assert_eq!((got.next(), got.next_back()), (None, None));
+                break;
+            }
+            if rng.below(2) == 0 {
+                assert_eq!(got.next_back(), want.next_back());
+            }
+        },
+    }
+}
+
 /// Every combination of an unbounded, inclusive or exclusive start at `a` with
 /// such an end at `b`.
 fn bound_pairs<T: Copy>(a: T, b: T) -> impl Iterator<Item = (Bound<T>, Bound<T>)> {
@@ -119,6 +152,14 @@ fn check_iterators(rng: &mut Rng, d: Dist, m: &mut FbTreeMap<u64>, model: &mut B
     );
     assert!(drain_both_ends(rng, m.keys()).into_iter().eq(model.keys()));
     assert!(drain_both_ends(rng, m.values()).into_iter().eq(model.values()));
+
+    let a = gen_key(rng, d);
+    let from_a = model.iter().filter(|(k, _)| **k >= a);
+    check_shortcuts(rng, m.range(&a[..]..), from_a.map(|(k, v)| (&k[..], v)));
+    check_shortcuts(rng, m.iter_mut(), model.iter_mut().map(|(k, v)| (&k[..], v)));
+    check_shortcuts(rng, m.keys(), model.keys().map(|k| &k[..]));
+    check_shortcuts(rng, m.values(), model.values());
+    check_shortcuts(rng, m.values_mut(), model.values_mut());
 }
 
 /// Applies `ops` random operations to both maps and compares every result.
@@ -293,6 +334,7 @@ fn set_matches_btreeset() {
 
             if step % 37 == 0 {
                 assert!(drain_both_ends(&mut rng, s.iter()).into_iter().eq(&model));
+                check_shortcuts(&mut rng, s.iter(), model.iter().map(|k| &k[..]));
                 let got = drain_both_ends(&mut rng, s.range(&probe[..]..));
                 assert!(got.into_iter().eq(model.iter().filter(|k| **k >= probe)));
                 let got = drain_both_ends(&mut rng, s.range_by_rank(..rank));
