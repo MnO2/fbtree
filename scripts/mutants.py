@@ -13,6 +13,10 @@ All mutants are compiled at once, into a copy of the crate in which each change
 is guarded by a number. The environment variable `MUTANT` selects one at run
 time, so there are only two builds, one per fanout, and not one per mutant.
 
+A test notices a mutant by failing, or by never coming to an end. The latter is
+judged by the CPU time that the test has used, not by the clock: on a busy machine
+every test takes long, which says nothing about the mutant.
+
 A mutant that no test notices is a *survivor*. Every survivor has to be listed in
 `mutants-expected.txt` together with the reason why it is harmless. An entry
 there that is not a survivor (any more) is an error as well, so the list cannot
@@ -24,15 +28,21 @@ rustfmt. If it ever produces a copy that does not compile, the check fails.
 
 import collections
 import concurrent.futures
+import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import time
 
 Mutant = collections.namedtuple("Mutant", "id file line fn kind text")
 
 EXPECTED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "mutants-expected.txt")
+
+# How a test can end. `ENDLESS` means that it had to be stopped, because it used
+# far more CPU time or memory than it does without a mutant.
+PASSED, FAILED, ENDLESS = "passed", "failed", "endless"
 
 # Appended to the copy of src/lib.rs. A mutant that corrupts memory usually ends
 # in a signal; exiting right away avoids a crash report for each of them.
@@ -183,25 +193,37 @@ def build(copy, target, flags):
 
 
 def run(test, mutant, limit):
-    """Whether the test passes with this mutant, and how long it took."""
+    """Runs one test with this mutant. Returns how it ended, and the seconds of CPU
+    time it used. It is stopped after `limit` such seconds."""
     env = dict(os.environ, MUTANT=str(mutant), RUST_BACKTRACE="0")
-    command = [test[0], "--exact", test[1]]
+    # The system keeps track of the CPU time, and sends SIGXCPU at the limit.
+    limited = ["sh", "-c", 'ulimit -S -t "$0" && exec "$@"', str(math.ceil(limit))]
+    command = limited + [test[0], "--exact", test[1]]
     start = time.monotonic()
     child = subprocess.Popen(command, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    pause = 0.01
     try:
         while True:
-            try:
-                return child.wait(0.2) == 0, time.monotonic() - start
-            except subprocess.TimeoutExpired:
-                pass
-            # A mutant may loop forever, and allocate while it does.
-            size = subprocess.run(["ps", "-o", "rss=", "-p", str(child.pid)], capture_output=True, text=True)
-            too_big = int(size.stdout.strip() or 0) > 1_500_000
-            if too_big or time.monotonic() - start > limit:
-                return False, time.monotonic() - start
+            pid, status, usage = os.wait4(child.pid, os.WNOHANG)
+            if pid:
+                child.returncode = status
+                stopped = os.WIFSIGNALED(status) and os.WTERMSIG(status) == signal.SIGXCPU
+                result = PASSED if status == 0 else ENDLESS if stopped else FAILED
+                return result, usage.ru_utime + usage.ru_stime
+            if time.monotonic() - start > 3600:
+                # Not enough CPU time to tell, so this must not count as noticed.
+                raise RuntimeError(f"{test[1]} did not finish within an hour with mutant {mutant}")
+            time.sleep(pause)
+            pause = min(2 * pause, 0.2)
+            if pause == 0.2:
+                # A mutant that loops forever may allocate while it does.
+                size = subprocess.run(["ps", "-o", "rss=", "-p", str(child.pid)], capture_output=True, text=True)
+                if int(size.stdout.strip() or 0) > 1_500_000:
+                    return ENDLESS, limit
     finally:
-        child.kill()
-        child.wait()
+        if child.returncode is None:
+            child.kill()
+            child.wait()
 
 
 def read_expected():
@@ -218,8 +240,9 @@ def read_expected():
 
 
 def check(root, work, workers):
-    """Runs all mutants. Returns how many were noticed and how many are listed
-    as harmless; raises RuntimeError if the survivors are not the listed ones."""
+    """Runs all mutants. Returns how many made a test fail, how many made one run
+    forever, and how many are listed as harmless; raises RuntimeError if the
+    survivors are not the listed ones."""
     copy = os.path.join(work, "crate")
     mutants = write_copy(root, copy)
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
@@ -228,17 +251,19 @@ def check(root, work, workers):
         tests = tiny.result() + full.result()
         # Mutant 0 does not exist: the tests have to pass on the copy as it is.
         baseline = list(pool.map(lambda test: run(test, 0, 600), tests))
-        for (_, name), (passed, _) in zip(tests, baseline):
-            if not passed:
+        for (_, name), (result, _) in zip(tests, baseline):
+            if result != PASSED:
                 raise RuntimeError(f"{name} fails without any mutant")
         # The quickest tests first: one that fails saves running the others.
         order = sorted((seconds, test) for test, (_, seconds) in zip(tests, baseline))
 
-        def survives(mutant):
-            return all(run(test, mutant.id, max(10, 6 * seconds))[0] for seconds, test in order)
+        def outcome(mutant):
+            results = (run(test, mutant.id, max(10, 6 * seconds))[0] for seconds, test in order)
+            return next((result for result in results if result != PASSED), PASSED)
 
-        survivors = [m for m, alive in zip(mutants, pool.map(survives, mutants)) if alive]
+        outcomes = list(pool.map(outcome, mutants))
 
+    survivors = [m for m, result in zip(mutants, outcomes) if result == PASSED]
     expected = read_expected()
     actual = collections.Counter((m.file, m.fn, m.kind, m.text) for m in survivors)
     problems = []
@@ -249,4 +274,4 @@ def check(root, work, workers):
         problems.append(f"listed in mutants-expected.txt but not a survivor: {' | '.join(key)}")
     if problems:
         raise RuntimeError("\n".join(problems))
-    return len(mutants) - len(survivors), len(survivors)
+    return outcomes.count(FAILED), outcomes.count(ENDLESS), len(survivors)

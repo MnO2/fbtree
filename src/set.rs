@@ -2,10 +2,9 @@
 
 use alloc::boxed::Box;
 use core::fmt;
-use core::iter::FusedIterator;
 use core::ops::RangeBounds;
 
-use crate::iter;
+use crate::iter::{self, min_and_max_at_the_ends, wrap_iterator};
 use crate::map::FbTreeMap;
 
 /// An ordered set of byte strings with `O(log n)` rank queries, implemented
@@ -125,58 +124,12 @@ impl FbTreeSet {
 #[derive(Clone)]
 pub struct Iter<'a>(iter::Keys<'a, ()>);
 
-impl<'a> Iterator for Iter<'a> {
-    type Item = &'a [u8];
-    #[inline]
-    fn next(&mut self) -> Option<&'a [u8]> {
-        self.0.next()
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
-    }
-    fn count(self) -> usize {
-        self.0.count()
-    }
-    fn last(mut self) -> Option<Self::Item> {
-        self.next_back()
-    }
-    #[inline]
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.0.nth(n)
-    }
-}
-
-impl DoubleEndedIterator for Iter<'_> {
-    #[inline]
-    fn next_back(&mut self) -> Option<Self::Item> {
-        self.0.next_back()
-    }
-}
-
-impl ExactSizeIterator for Iter<'_> {}
-impl FusedIterator for Iter<'_> {}
+wrap_iterator!(['a] Iter<'a>, &'a [u8], |k| k, { min_and_max_at_the_ends!(); });
 
 /// Owning iterator over the keys of an [`FbTreeSet`].
 pub struct IntoIter(iter::IntoIter<()>);
 
-impl Iterator for IntoIter {
-    type Item = Box<[u8]>;
-    fn next(&mut self) -> Option<Box<[u8]>> {
-        self.0.next().map(|(k, _)| k)
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
-    }
-}
-
-impl DoubleEndedIterator for IntoIter {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        self.0.next_back().map(|(k, _)| k)
-    }
-}
-
-impl ExactSizeIterator for IntoIter {}
-impl FusedIterator for IntoIter {}
+wrap_iterator!([] IntoIter, Box<[u8]>, |(k, _)| k, { min_and_max_at_the_ends!(); });
 
 impl IntoIterator for FbTreeSet {
     type Item = Box<[u8]>;

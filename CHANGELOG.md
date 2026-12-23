@@ -6,8 +6,12 @@
 
 * `range` and `range_mut` find their two ends with two descents of the tree
   instead of four.
-* `count`, `last` and `nth` on the borrowing iterators no longer go through the
-  entries one by one.
+* `count`, `last`, `nth` and `nth_back` on the borrowing iterators no longer go
+  through the entries one by one, and neither do `min` and `max` where the items
+  are in key order.
+* `FbTreeMap` and its iterators, except for the mutable ones, are now covariant in
+  the type of the values, like those of `BTreeMap`: a map of `&'static str` can be
+  used where a map of `&'a str` is asked for.
 
 ## 0.2.0
 

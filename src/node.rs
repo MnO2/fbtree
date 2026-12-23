@@ -17,7 +17,7 @@
 //!   prefix_len  u32                            4      4
 //!   tail        [u8; 8]                        8      8
 //!   feats       [u32; 64]                     16    256
-//!   keys        [*mut Entry; 60]             272    480
+//!   keys        [*const Entry; 60]           272    480
 //!                                                   752
 //! Leaf  = Node + prev + next                        768 bytes
 //! Inner = Node + children[60] + sizes[60]          1712 bytes
@@ -38,6 +38,10 @@
 //!   (`(*n).field`, `addr_of!`), never through a `&mut Node`. A reference is
 //!   only ever formed to a single field, and only for the duration of one
 //!   expression.
+//! * Pointers are *stored* as `*const`, in nodes and in the types built on them,
+//!   although the tree owns what they point at and changes it (`cast_mut`).
+//!   With `*mut`, all these types would be invariant in `V`, and a map of
+//!   `&'static str` could not be used as a map of `&'a str`.
 
 use alloc::alloc::{alloc, dealloc, handle_alloc_error};
 use alloc::boxed::Box;
@@ -135,6 +139,28 @@ impl<V> Entry<V> {
         unsafe { slice::from_raw_parts((p as *const u8).add(Self::KEY_OFFSET), (*p).len as usize) }
     }
 
+    /// The key and the value of the entry.
+    ///
+    /// # Safety
+    /// `p` must point to a live entry. The returned references must not outlive
+    /// it, and the value must not be changed while they exist.
+    #[inline(always)]
+    pub(crate) unsafe fn pair<'a>(p: *const Self) -> (&'a [u8], &'a V) {
+        // SAFETY: upheld by the caller, see the function contract.
+        unsafe { (Self::key(p), &(*p).value) }
+    }
+
+    /// The key and the value of the entry, for changing the value.
+    ///
+    /// # Safety
+    /// `p` must point to a live entry. The returned references must not outlive
+    /// it, and there must be no other reference to the value while they exist.
+    #[inline(always)]
+    pub(crate) unsafe fn pair_mut<'a>(p: *mut Self) -> (&'a [u8], &'a mut V) {
+        // SAFETY: upheld by the caller, see the function contract.
+        unsafe { (Self::key(p), &mut (*p).value) }
+    }
+
     /// Frees the entry and returns its value.
     ///
     /// # Safety
@@ -193,7 +219,7 @@ pub(crate) struct Node<V> {
     /// verify the rest without dereferencing a key.
     pub(crate) tail: [u8; TAIL],
     pub(crate) feats: [u32; LANES],
-    pub(crate) keys: [*mut Entry<V>; B],
+    pub(crate) keys: [*const Entry<V>; B],
 }
 
 /// Leaf node. `base.keys[..len]` are the entries the leaf owns; `prev` and
@@ -201,8 +227,8 @@ pub(crate) struct Node<V> {
 #[repr(C)]
 pub(crate) struct Leaf<V> {
     pub(crate) base: Node<V>,
-    pub(crate) prev: *mut Leaf<V>,
-    pub(crate) next: *mut Leaf<V>,
+    pub(crate) prev: *const Leaf<V>,
+    pub(crate) next: *const Leaf<V>,
 }
 
 /// Inner node. `sizes[i]` is the number of entries in the subtree of
@@ -211,7 +237,7 @@ pub(crate) struct Leaf<V> {
 #[repr(C)]
 pub(crate) struct Inner<V> {
     pub(crate) base: Node<V>,
-    pub(crate) children: [*mut Node<V>; B],
+    pub(crate) children: [*const Node<V>; B],
     pub(crate) sizes: [usize; B],
 }
 
@@ -223,7 +249,7 @@ fn empty_base<V>(height: u16) -> Node<V> {
         prefix_len: 0,
         tail: [0; TAIL],
         feats: [PAD; LANES],
-        keys: [ptr::null_mut(); B],
+        keys: [ptr::null(); B],
     }
 }
 
@@ -231,8 +257,8 @@ fn empty_base<V>(height: u16) -> Node<V> {
 pub(crate) fn new_leaf<V>() -> *mut Leaf<V> {
     Box::into_raw(Box::new(Leaf {
         base: empty_base(0),
-        prev: ptr::null_mut(),
-        next: ptr::null_mut(),
+        prev: ptr::null(),
+        next: ptr::null(),
     }))
 }
 
@@ -241,7 +267,7 @@ pub(crate) fn new_inner<V>(height: u16) -> *mut Inner<V> {
     debug_assert!(height > 0);
     Box::into_raw(Box::new(Inner {
         base: empty_base(height),
-        children: [ptr::null_mut(); B],
+        children: [ptr::null(); B],
         sizes: [0; B],
     }))
 }
@@ -475,7 +501,7 @@ pub(crate) unsafe fn key_at<'a, V>(n: *const Node<V>, i: usize) -> &'a [u8] {
 /// # Safety
 /// `n` must point to a live, non-empty node.
 #[inline(always)]
-pub(crate) unsafe fn last_key<V>(n: *const Node<V>) -> *mut Entry<V> {
+pub(crate) unsafe fn last_key<V>(n: *const Node<V>) -> *const Entry<V> {
     // SAFETY: upheld by the caller, see the function contract.
     unsafe {
         debug_assert!((*n).len > 0);
@@ -488,9 +514,9 @@ pub(crate) unsafe fn last_key<V>(n: *const Node<V>) -> *mut Entry<V> {
 /// # Safety
 /// `n` must point to a live node.
 #[inline(always)]
-unsafe fn keys_ptr<V>(n: *mut Node<V>) -> *mut *mut Entry<V> {
+unsafe fn keys_ptr<V>(n: *mut Node<V>) -> *mut *const Entry<V> {
     // SAFETY: upheld by the caller, see the function contract.
-    unsafe { ptr::addr_of_mut!((*n).keys) as *mut *mut Entry<V> }
+    unsafe { ptr::addr_of_mut!((*n).keys) as *mut *const Entry<V> }
 }
 
 /// Pointer to `feats[0]`, derived without creating a reference to the array.
@@ -508,9 +534,9 @@ unsafe fn feats_ptr<V>(n: *mut Node<V>) -> *mut u32 {
 /// # Safety
 /// `n` must point to a live inner node.
 #[inline(always)]
-unsafe fn children_ptr<V>(n: *mut Inner<V>) -> *mut *mut Node<V> {
+unsafe fn children_ptr<V>(n: *mut Inner<V>) -> *mut *const Node<V> {
     // SAFETY: upheld by the caller, see the function contract.
-    unsafe { ptr::addr_of_mut!((*n).children) as *mut *mut Node<V> }
+    unsafe { ptr::addr_of_mut!((*n).children) as *mut *const Node<V> }
 }
 
 /// Pointer to `sizes[0]`, derived without creating a reference to the array.
@@ -649,7 +675,7 @@ pub(crate) unsafe fn fix_prefix_at<V>(n: *mut Node<V>, j: usize) {
 /// # Safety
 /// `n` must point to a live node with `len < B`, and `i <= len`.
 #[inline(always)]
-unsafe fn open_key_gap<V>(n: *mut Node<V>, i: usize, e: *mut Entry<V>) {
+unsafe fn open_key_gap<V>(n: *mut Node<V>, i: usize, e: *const Entry<V>) {
     // SAFETY: upheld by the caller, see the function contract.
     unsafe {
         let len = (*n).len as usize;
@@ -672,7 +698,7 @@ unsafe fn open_key_gap<V>(n: *mut Node<V>, i: usize, e: *mut Entry<V>) {
 /// neighbours, carry the node's prefix, and `feat` must equal
 /// `feature(key(e), prefix_len)`.
 #[inline(always)]
-pub(crate) unsafe fn leaf_insert_key<V>(n: *mut Node<V>, i: usize, e: *mut Entry<V>, feat: u32) {
+pub(crate) unsafe fn leaf_insert_key<V>(n: *mut Node<V>, i: usize, e: *const Entry<V>, feat: u32) {
     // SAFETY: upheld by the caller, see the function contract.
     unsafe {
         open_key_gap(n, i, e);
@@ -695,7 +721,7 @@ pub(crate) unsafe fn remove_key<V>(n: *mut Node<V>, i: usize) {
         debug_assert!(i < len);
         let keys = keys_ptr(n);
         ptr::copy(keys.add(i + 1), keys.add(i), len - i - 1);
-        *keys.add(len - 1) = ptr::null_mut();
+        *keys.add(len - 1) = ptr::null();
         let feats = feats_ptr(n);
         ptr::copy(feats.add(i + 1), feats.add(i), len - i - 1);
         *feats.add(len - 1) = PAD;
@@ -714,8 +740,8 @@ pub(crate) unsafe fn remove_key<V>(n: *mut Node<V>, i: usize) {
 pub(crate) unsafe fn inner_insert_slot<V>(
     inner: *mut Inner<V>,
     i: usize,
-    anchor: *mut Entry<V>,
-    child: *mut Node<V>,
+    anchor: *const Entry<V>,
+    child: *const Node<V>,
     size: usize,
 ) {
     // SAFETY: upheld by the caller, see the function contract.
@@ -744,7 +770,7 @@ pub(crate) unsafe fn inner_remove_slot<V>(inner: *mut Inner<V>, i: usize) {
         let len = (*n).len as usize;
         let children = children_ptr(inner);
         ptr::copy(children.add(i + 1), children.add(i), len - i - 1);
-        *children.add(len - 1) = ptr::null_mut();
+        *children.add(len - 1) = ptr::null();
         let sizes = sizes_ptr(inner);
         ptr::copy(sizes.add(i + 1), sizes.add(i), len - i - 1);
         *sizes.add(len - 1) = 0;
@@ -770,7 +796,7 @@ pub(crate) unsafe fn move_tail<V>(src: *mut Node<V>, from: usize, dst: *mut Node
         ptr::copy_nonoverlapping(keys_ptr(src).add(from), keys_ptr(dst), cnt);
         ptr::copy_nonoverlapping(feats_ptr(src).add(from), feats_ptr(dst), cnt);
         for i in from..len {
-            *keys_ptr(src).add(i) = ptr::null_mut();
+            *keys_ptr(src).add(i) = ptr::null();
             *feats_ptr(src).add(i) = PAD;
         }
         if (*src).height > 0 {
@@ -778,7 +804,7 @@ pub(crate) unsafe fn move_tail<V>(src: *mut Node<V>, from: usize, dst: *mut Node
             ptr::copy_nonoverlapping(children_ptr(si).add(from), children_ptr(di), cnt);
             ptr::copy_nonoverlapping(sizes_ptr(si).add(from), sizes_ptr(di), cnt);
             for i in from..len {
-                *children_ptr(si).add(i) = ptr::null_mut();
+                *children_ptr(si).add(i) = ptr::null();
                 *sizes_ptr(si).add(i) = 0;
             }
         }
@@ -989,8 +1015,8 @@ mod tests {
         assert!(rank < 3.0, "{rank} keys read per rank");
     }
 
-    /// Counting the entries of an iterator, taking its last one or moving ahead
-    /// must not look at the entries in between.
+    /// Counting the entries of an iterator, taking the one at either end or moving
+    /// ahead must not look at the entries in between.
     #[test]
     fn iterators_do_not_read_what_they_leave_out() {
         let n = 10 * B;
@@ -1004,7 +1030,17 @@ mod tests {
         assert_eq!(m.iter().nth(n - 2).map(|(_, v)| *v), Some(n - 2));
         assert_eq!(m.iter_mut().last().map(|(_, v)| *v), Some(n - 1));
         assert_eq!(m.iter_mut().nth(n - 2).map(|(_, v)| *v), Some(n - 2));
-        assert_eq!(KEY_READS.get(), 4);
+        assert_eq!(m.iter().nth_back(n - 2).map(|(_, v)| *v), Some(1));
+        assert_eq!(m.iter_mut().nth_back(n - 2).map(|(_, v)| *v), Some(1));
+        assert_eq!(KEY_READS.get(), 6);
+        // The iterators in key order know where their extremes are.
+        assert_eq!(m.iter().min().map(|(_, v)| *v), Some(0));
+        assert_eq!(m.iter().max().map(|(_, v)| *v), Some(n - 1));
+        assert_eq!(m.iter_mut().min().map(|(_, v)| *v), Some(0));
+        assert_eq!(m.iter_mut().max().map(|(_, v)| *v), Some(n - 1));
+        assert_eq!(m.keys().min(), Some(&0usize.to_be_bytes()[..]));
+        assert_eq!(m.keys().max(), Some(&(n - 1).to_be_bytes()[..]));
+        assert_eq!(KEY_READS.get(), 12);
     }
 
     /// The XOR trick of `child_hint` against the byte-wise definition

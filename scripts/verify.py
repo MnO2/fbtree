@@ -127,10 +127,11 @@ def miri(target, flags="", miri_flags=""):
 def run_mutants():
     try:
         workers = max(2, (os.cpu_count() or 2) // 2)
-        noticed, harmless = mutants.check(ROOT, os.path.join(WORK, "mutants"), workers)
+        failed, endless, harmless = mutants.check(ROOT, os.path.join(WORK, "mutants"), workers)
     except RuntimeError as error:
         raise Failed(str(error))
-    return at_least_one(noticed, "changes") + f" noticed, {harmless} harmless"
+    noticed = at_least_one(failed + endless, "changes")
+    return f"{noticed} noticed ({endless} of them made a test run forever), {harmless} harmless"
 
 
 # ---------------------------------------------------------------------------

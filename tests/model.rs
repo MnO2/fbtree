@@ -57,8 +57,9 @@ where
 }
 
 /// Compares the methods that do not go through all items one by one with those
-/// of a plain vector: one of `count`, `last` and `nth` per call, at random.
-fn check_shortcuts<T: PartialEq + std::fmt::Debug>(
+/// of a plain vector: one of `count`, `last`, `min`, `max`, `nth` and `nth_back` per
+/// call, at random.
+fn check_shortcuts<T: Ord + std::fmt::Debug>(
     rng: &mut Rng,
     mut got: impl DoubleEndedIterator<Item = T> + ExactSizeIterator,
     want: impl Iterator<Item = T>,
@@ -68,22 +69,31 @@ fn check_shortcuts<T: PartialEq + std::fmt::Debug>(
     for _ in 0..rng.below(3) {
         assert_eq!((got.next(), got.next_back()), (want.next(), want.next_back()));
     }
-    match rng.below(4) {
+    match rng.below(8) {
         0 => assert_eq!(got.count(), want.len()),
         1 => assert_eq!(got.last(), want.next_back()),
+        2 => assert_eq!(got.min(), want.min()),
+        3 => assert_eq!(got.max(), want.max()),
         _ => loop {
             // From one step to several leaves, and now and then past the end.
             let limits = [2, 2 * NODE_CAPACITY, want.len() + 2];
             let limit = limits[rng.below(3) as usize];
             let n = rng.below(limit as u64) as usize;
-            let (g, w) = (got.nth(n), want.nth(n));
-            assert_eq!((&g, got.len()), (&w, want.len()), "nth({n})");
+            let back = rng.below(2) == 0;
+            let (g, w) = if back {
+                (got.nth_back(n), want.nth_back(n))
+            } else {
+                (got.nth(n), want.nth(n))
+            };
+            assert_eq!((&g, got.len()), (&w, want.len()), "{n} skipped, back: {back}");
             if g.is_none() {
                 assert_eq!((got.next(), got.next_back()), (None, None));
                 break;
             }
-            if rng.below(2) == 0 {
-                assert_eq!(got.next_back(), want.next_back());
+            match rng.below(3) {
+                0 => assert_eq!(got.next_back(), want.next_back()),
+                1 => assert_eq!(got.next(), want.next()),
+                _ => {}
             }
         },
     }
@@ -342,6 +352,8 @@ fn set_matches_btreeset() {
                 // Rebuilt from its own keys, then taken apart.
                 let copy: FbTreeSet = s.iter().collect();
                 assert!(copy == s);
+                let keys = model.iter().map(|k| Box::from(&k[..]));
+                check_shortcuts(&mut rng, copy.clone().into_iter(), keys);
                 let got = drain_both_ends(&mut rng, copy.into_iter());
                 assert!(got.iter().map(|k| &k[..]).eq(model.iter().map(|k| &k[..])));
             }
@@ -377,6 +389,39 @@ fn trait_impls() {
     assert!(iter.clone().eq(iter));
     s.clear();
     assert!(s.is_empty() && s == FbTreeSet::new());
+}
+
+/// A map of long-lived references can be used where one of shorter-lived ones is
+/// asked for, like a `BTreeMap`, and so can its iterators. That this compiles is
+/// the test. (`IterMut` must not allow it, see there.)
+#[test]
+fn types_are_covariant() {
+    use feature_btree::iter::{IntoIter, Iter, Keys, Values};
+
+    fn map<'a>(x: FbTreeMap<&'static str>) -> FbTreeMap<&'a str> {
+        x
+    }
+    fn iter<'a>(x: Iter<'a, &'static str>) -> Iter<'a, &'a str> {
+        x
+    }
+    fn keys<'a>(x: Keys<'a, &'static str>) -> Keys<'a, &'a str> {
+        x
+    }
+    fn values<'a>(x: Values<'a, &'static str>) -> Values<'a, &'a str> {
+        x
+    }
+    fn into_iter<'a>(x: IntoIter<&'static str>) -> IntoIter<&'a str> {
+        x
+    }
+
+    let m = map([("a", "x"), ("b", "y")].into_iter().collect());
+    assert_eq!(iter(m.iter()).count(), 2);
+    assert_eq!(keys(m.keys()).last(), Some(&b"b"[..]));
+    assert_eq!(values(m.values()).next(), Some(&"x"));
+    assert_eq!(
+        into_iter(m.into_iter()).next_back(),
+        Some((Box::from(&b"b"[..]), "y"))
+    );
 }
 
 #[test]

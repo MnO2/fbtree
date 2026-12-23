@@ -78,7 +78,7 @@ Node header                              offset   size
   prefix_len  u32                             4      4
   tail        [u8; 8]  last prefix bytes      8      8
   feats       [u32; 64]                      16    256
-  keys        [*mut Entry; 60]              272    480
+  keys        [*const Entry; 60]            272    480
 
 Leaf  = header + prev, next                         768 bytes
 Inner = header + children[60] + sizes[60]          1712 bytes
@@ -254,9 +254,9 @@ entries in between. That is why every iterator knows its exact length
 (`ExactSizeIterator`) and is double-ended at no extra cost. `range_by_rank` does
 the same with positions found by rank.
 
-`count` and `last` therefore do not walk the range, and `nth` goes from leaf to
-leaf. Only the owning iterator steps through every entry, since it has to free
-them.
+`count` and `last` therefore do not walk the range, and neither do `min` and `max`
+if the items are in key order. `nth` and `nth_back` go from leaf to leaf. Only the
+owning iterator steps through every entry, since it has to free them.
 
 ## 8. Invariants
 
@@ -293,6 +293,9 @@ own. The conventions that keep this manageable:
 * Node fields are read and written through place expressions on the raw
   pointer, never through a `&mut Node`, so no reference to a whole node exists
   while other pointers into it are live.
+* Pointers are stored as `*const`, although the tree changes what they point at.
+  With `*mut`, the map and its iterators would be invariant in the type of the
+  values. The one type that has to be invariant, `IterMut`, says so itself.
 * The public API is entirely safe. Lifetimes of the returned references and
   iterators are tied to the borrow of the map in the usual way.
 
@@ -313,8 +316,8 @@ what the Lean proofs do and do not say about this code.
 | `get_by_rank` | `h` nodes, scanning up to `B` sizes in each |
 | `first_key_value`, `last_key_value` | `O(1)` |
 | `range`, `range_by_rank` | one descent per bound, then `O(1)` per entry |
-| `count`, `last` on a borrowing iterator | `O(1)` |
-| `nth(k)` on a borrowing iterator | `O(k / B)` |
+| `count`, `last`, and `min` and `max` in key order, on a borrowing iterator | `O(1)` |
+| `nth(k)`, `nth_back(k)` on a borrowing iterator | `O(k / B)` |
 | `iter` | `O(1)` to create, `O(1)` per entry |
 | `clone` | `n` ascending inserts (the result is fully packed) |
 

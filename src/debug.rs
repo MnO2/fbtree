@@ -14,10 +14,10 @@ use crate::node::*;
 /// State of the in-order walk done by [`check_node`].
 struct Walk<V> {
     /// Leaf expected next in the chain.
-    leaf: *mut Leaf<V>,
-    prev_leaf: *mut Leaf<V>,
+    leaf: *const Leaf<V>,
+    prev_leaf: *const Leaf<V>,
     /// Greatest key seen so far.
-    prev_key: *mut Entry<V>,
+    prev_key: *const Entry<V>,
 }
 
 impl<V> FbTreeMap<V> {
@@ -38,8 +38,8 @@ impl<V> FbTreeMap<V> {
         }
         let mut w = Walk {
             leaf: self.head,
-            prev_leaf: ptr::null_mut(),
-            prev_key: ptr::null_mut(),
+            prev_leaf: ptr::null(),
+            prev_key: ptr::null(),
         };
         // SAFETY: read-only walk over live nodes.
         unsafe {
@@ -106,7 +106,7 @@ unsafe fn shape<V>(n: *const Node<V>, out: &mut String) {
 /// `n` must be the root of a subtree of live nodes and entries. (The
 /// invariants themselves are what is being checked; only liveness is
 /// assumed.)
-unsafe fn check_node<V>(n: *mut Node<V>, w: &mut Walk<V>) -> usize {
+unsafe fn check_node<V>(n: *const Node<V>, w: &mut Walk<V>) -> usize {
     // SAFETY: `n` is a live node.
     unsafe {
         let len = (*n).len as usize;
@@ -137,7 +137,7 @@ unsafe fn check_node<V>(n: *mut Node<V>, w: &mut Walk<V>) -> usize {
             "prefix tail is not zero-padded"
         );
         if (*n).height == 0 {
-            let leaf = n as *mut Leaf<V>;
+            let leaf = n as *const Leaf<V>;
             assert!(leaf == w.leaf, "leaf chain order differs from tree order");
             assert!((*leaf).prev == w.prev_leaf, "broken prev link");
             if !w.prev_key.is_null() {
@@ -151,7 +151,7 @@ unsafe fn check_node<V>(n: *mut Node<V>, w: &mut Walk<V>) -> usize {
             w.prev_key = last_key(n);
             return len;
         }
-        let inner = n as *mut Inner<V>;
+        let inner = n as *const Inner<V>;
         let mut total = 0;
         for i in 0..len {
             let c = (*inner).children[i];
@@ -219,7 +219,7 @@ pub fn search_probe(keys: &[&[u8]], prefix_len: usize, probe: &[u8], q: usize) -
         let fd = search(n, probe, q);
         let hints = (0..keys.len()).map(|i| child_hint(n, &fd, i, probe, q)).collect();
         for i in 0..keys.len() {
-            Entry::free((*n).keys[i]);
+            Entry::free((*n).keys[i].cast_mut());
         }
         free_node(n);
         SearchProbe {

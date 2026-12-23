@@ -26,6 +26,7 @@ use core::cmp::Ordering;
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::{Bound, RangeBounds};
+use core::ptr::NonNull;
 use core::{mem, ptr};
 
 use crate::iter::{IntoIter, Iter, IterMut, Keys, RawRange, Values, ValuesMut};
@@ -60,11 +61,11 @@ use crate::node::*;
 /// ```
 pub struct FbTreeMap<V> {
     /// Null iff the map is empty.
-    pub(crate) root: *mut Node<V>,
+    pub(crate) root: *const Node<V>,
     pub(crate) len: usize,
     /// First / last leaf of the doubly linked leaf chain (null iff empty).
-    pub(crate) head: *mut Leaf<V>,
-    pub(crate) tail: *mut Leaf<V>,
+    pub(crate) head: *const Leaf<V>,
+    pub(crate) tail: *const Leaf<V>,
     _marker: PhantomData<Box<(Box<[u8]>, V)>>,
 }
 
@@ -99,7 +100,7 @@ enum Target<'a> {
 /// A position in the leaf chain together with its rank.
 pub(crate) struct Pos<V> {
     /// The leaf holding the position (null iff the map is empty).
-    pub(crate) leaf: *mut Leaf<V>,
+    pub(crate) leaf: *const Leaf<V>,
     /// Index within `leaf`; equal to the leaf's length for a position one
     /// past its last entry.
     pub(crate) idx: usize,
@@ -135,10 +136,10 @@ impl<V> FbTreeMap<V> {
     /// Creates an empty map. Does not allocate.
     pub const fn new() -> Self {
         FbTreeMap {
-            root: ptr::null_mut(),
+            root: ptr::null(),
             len: 0,
-            head: ptr::null_mut(),
-            tail: ptr::null_mut(),
+            head: ptr::null(),
+            tail: ptr::null(),
             _marker: PhantomData,
         }
     }
@@ -176,12 +177,12 @@ impl<V> FbTreeMap<V> {
     // Point lookups
     // -----------------------------------------------------------------
 
-    /// The entry stored for `key`, or null.
+    /// The entry stored for `key`.
     #[inline]
-    fn find(&self, key: &[u8]) -> *mut Entry<V> {
+    fn find(&self, key: &[u8]) -> Option<NonNull<Entry<V>>> {
         let mut n = self.root;
         if n.is_null() {
-            return ptr::null_mut();
+            return None;
         }
         let mut q = 0;
         // SAFETY: all nodes reachable from the root are live and satisfy the
@@ -192,13 +193,13 @@ impl<V> FbTreeMap<V> {
                 if fd.eq {
                     // Anchors point at the entry itself, so a hit in an inner
                     // node ends the lookup without touching the leaf.
-                    return *(*n).keys.get_unchecked(fd.idx);
+                    return NonNull::new((*(*n).keys.get_unchecked(fd.idx)).cast_mut());
                 }
                 if (*n).height == 0 || fd.idx == (*n).len as usize {
-                    return ptr::null_mut();
+                    return None;
                 }
                 q = child_hint(n, &fd, fd.idx, key, q);
-                n = *(*(n as *mut Inner<V>)).children.get_unchecked(fd.idx);
+                n = *(*(n as *const Inner<V>)).children.get_unchecked(fd.idx);
             }
         }
     }
@@ -206,42 +207,27 @@ impl<V> FbTreeMap<V> {
     /// Returns a reference to the value stored for `key`.
     #[inline]
     pub fn get(&self, key: &[u8]) -> Option<&V> {
-        let e = self.find(key);
-        // SAFETY: a non-null result is a live entry owned by `self`.
-        if e.is_null() {
-            None
-        } else {
-            Some(unsafe { &(*e).value })
-        }
+        // SAFETY: `find` returns live entries owned by `self`.
+        self.find(key).map(|e| unsafe { &(*e.as_ptr()).value })
     }
 
     /// Returns a mutable reference to the value stored for `key`.
     #[inline]
     pub fn get_mut(&mut self, key: &[u8]) -> Option<&mut V> {
-        let e = self.find(key);
         // SAFETY: as in `get`; `&mut self` guarantees uniqueness.
-        if e.is_null() {
-            None
-        } else {
-            Some(unsafe { &mut (*e).value })
-        }
+        self.find(key).map(|e| unsafe { &mut (*e.as_ptr()).value })
     }
 
     /// Returns the stored key and value for `key`.
     pub fn get_key_value(&self, key: &[u8]) -> Option<(&[u8], &V)> {
-        let e = self.find(key);
         // SAFETY: as in `get`.
-        if e.is_null() {
-            None
-        } else {
-            Some(unsafe { (Entry::key(e), &(*e).value) })
-        }
+        self.find(key).map(|e| unsafe { Entry::pair(e.as_ptr()) })
     }
 
     /// `true` if the map contains `key`.
     #[inline]
     pub fn contains_key(&self, key: &[u8]) -> bool {
-        !self.find(key).is_null()
+        self.find(key).is_some()
     }
 
     /// The smallest key and its value.
@@ -252,7 +238,7 @@ impl<V> FbTreeMap<V> {
         // SAFETY: a non-null head is a live, non-empty leaf.
         unsafe {
             let e = (*self.head).base.keys[0];
-            Some((Entry::key(e), &(*e).value))
+            Some(Entry::pair(e))
         }
     }
 
@@ -264,7 +250,7 @@ impl<V> FbTreeMap<V> {
         // SAFETY: a non-null tail is a live, non-empty leaf.
         unsafe {
             let e = last_key(self.tail as *const Node<V>);
-            Some((Entry::key(e), &(*e).value))
+            Some(Entry::pair(e))
         }
     }
 
@@ -301,7 +287,7 @@ impl<V> FbTreeMap<V> {
                 (Ordering::Greater, l) => Some(l),
                 _ => None,
             };
-            match self.insert_rec(self.root, key, value, 0, append, true, true) {
+            match self.insert_rec(self.root.cast_mut(), key, value, 0, append, true, true) {
                 Ins::Replaced(old) => Some(old),
                 Ins::Inserted => {
                     self.len += 1;
@@ -364,7 +350,7 @@ impl<V> FbTreeMap<V> {
                 None => search(n, key, q),
             };
             if fd.eq {
-                let e = *(*n).keys.get_unchecked(fd.idx);
+                let e = (*(*n).keys.get_unchecked(fd.idx)).cast_mut();
                 return Ins::Replaced(mem::replace(&mut (*e).value, value));
             }
             if (*n).height == 0 {
@@ -379,7 +365,7 @@ impl<V> FbTreeMap<V> {
             } else {
                 child_hint(n, &fd, i, key, q)
             };
-            let child = (*inner).children[i];
+            let child = (*inner).children[i].cast_mut();
             let (cf, cl) = (first && i == 0, last && i + 1 == len);
             match self.insert_rec(child, key, value, hint, append, cf, cl) {
                 Ins::Replaced(old) => Ins::Replaced(old),
@@ -449,7 +435,7 @@ impl<V> FbTreeMap<V> {
             tighten(n);
             tighten(rn);
             // Link `right` after `leaf`.
-            let next = (*leaf).next;
+            let next = (*leaf).next.cast_mut();
             (*right).prev = leaf;
             (*right).next = next;
             (*leaf).next = right;
@@ -519,93 +505,69 @@ impl<V> FbTreeMap<V> {
 
     /// Removes `key`, returning its value if it was present.
     pub fn remove(&mut self, key: &[u8]) -> Option<V> {
-        let e = self.remove_target(Target::Key(key, 0));
-        // SAFETY: a non-null result is a detached entry we now own.
-        if e.is_null() {
-            None
-        } else {
-            Some(unsafe { Entry::free(e) })
-        }
+        let e = self.remove_target(Target::Key(key, 0))?;
+        // SAFETY: the entry is detached, so we own it now.
+        Some(unsafe { Entry::free(e.as_ptr()) })
     }
 
     /// Removes `key`, returning the stored key and value if it was present.
     pub fn remove_entry(&mut self, key: &[u8]) -> Option<(Box<[u8]>, V)> {
-        let e = self.remove_target(Target::Key(key, 0));
+        let e = self.remove_target(Target::Key(key, 0))?;
         // SAFETY: as in `remove`.
-        if e.is_null() {
-            None
-        } else {
-            Some(unsafe { Entry::into_parts(e) })
-        }
+        Some(unsafe { Entry::into_parts(e.as_ptr()) })
     }
 
     /// Removes and returns the entry with the smallest key.
     pub fn pop_first(&mut self) -> Option<(Box<[u8]>, V)> {
-        let e = self.remove_target(Target::First);
+        let e = self.remove_target(Target::First)?;
         // SAFETY: as in `remove`.
-        if e.is_null() {
-            None
-        } else {
-            Some(unsafe { Entry::into_parts(e) })
-        }
+        Some(unsafe { Entry::into_parts(e.as_ptr()) })
     }
 
     /// Removes and returns the entry with the greatest key.
     pub fn pop_last(&mut self) -> Option<(Box<[u8]>, V)> {
-        let e = self.remove_target(Target::Last);
+        let e = self.remove_target(Target::Last)?;
         // SAFETY: as in `remove`.
-        if e.is_null() {
-            None
-        } else {
-            Some(unsafe { Entry::into_parts(e) })
-        }
+        Some(unsafe { Entry::into_parts(e.as_ptr()) })
     }
 
-    /// Detaches the targeted entry from the tree and returns it (null if
+    /// Detaches the targeted entry from the tree and returns it (`None` if
     /// there is none).
-    fn remove_target(&mut self, t: Target<'_>) -> *mut Entry<V> {
+    fn remove_target(&mut self, t: Target<'_>) -> Option<NonNull<Entry<V>>> {
         if self.root.is_null() {
-            return ptr::null_mut();
+            return None;
         }
         // SAFETY: the tree invariants hold on entry; `remove_rec` restores
-        // them below the root and the loop restores them at the root.
+        // them below the root and the rest of the block at the root.
         unsafe {
-            let e = self.remove_rec(self.root, t);
-            if e.is_null() {
-                return e;
-            }
+            let root = self.root.cast_mut();
+            let e = self.remove_rec(root, t)?;
             self.len -= 1;
-            loop {
-                let r = self.root;
-                if (*r).len == 0 {
-                    if (*r).height == 0 {
-                        self.head = ptr::null_mut();
-                        self.tail = ptr::null_mut();
-                    }
-                    free_node(r);
-                    self.root = ptr::null_mut();
-                    break;
-                }
-                if (*r).height > 0 && (*r).len == 1 {
-                    self.root = (*(r as *mut Inner<V>)).children[0];
-                    free_node(r);
-                    continue;
-                }
-                break;
+            if (*root).len == 0 {
+                // A leaf: an inner root has at least two children and loses at
+                // most one of them.
+                self.release_node(root);
+                self.root = ptr::null();
+                return Some(e);
             }
-            e
+            while (*self.root).height > 0 && (*self.root).len == 1 {
+                let old = self.root.cast_mut();
+                self.root = (*(old as *mut Inner<V>)).children[0];
+                free_node(old);
+            }
+            Some(e)
         }
     }
 
     /// Detaches the targeted entry from the subtree of `n` and returns it
-    /// (null if it is not there). The node `n` itself may be left empty or
+    /// (`None` if it is not there). The node `n` itself may be left empty or
     /// underfull; repairing that is the job of the caller ([`Self::fixup`]
     /// for inner nodes, [`Self::remove_target`] for the root).
     ///
     /// # Safety
     /// `n` must be a live, non-empty node of this tree; for `Target::Key` the
     /// hint must be valid for `n`.
-    unsafe fn remove_rec(&mut self, n: *mut Node<V>, t: Target<'_>) -> *mut Entry<V> {
+    unsafe fn remove_rec(&mut self, n: *mut Node<V>, t: Target<'_>) -> Option<NonNull<Entry<V>>> {
         // SAFETY: `n` is a live, non-empty node of this tree.
         unsafe {
             let len = (*n).len as usize;
@@ -615,12 +577,12 @@ impl<V> FbTreeMap<V> {
                     let fd = search(n, key, q);
                     if leaf {
                         if !fd.eq {
-                            return ptr::null_mut();
+                            return None;
                         }
                         (fd.idx, t)
                     } else {
                         if fd.idx == len {
-                            return ptr::null_mut();
+                            return None;
                         }
                         (fd.idx, Target::Key(key, child_hint(n, &fd, fd.idx, key, q)))
                     }
@@ -631,15 +593,13 @@ impl<V> FbTreeMap<V> {
             if leaf {
                 let e = (*n).keys[idx];
                 remove_key(n, idx);
-                return e;
+                return NonNull::new(e.cast_mut());
             }
             let inner = n as *mut Inner<V>;
-            let e = self.remove_rec((*inner).children[idx], next);
-            if !e.is_null() {
-                (*inner).sizes[idx] -= 1;
-                self.fixup(inner, idx, e);
-            }
-            e
+            let e = self.remove_rec((*inner).children[idx].cast_mut(), next)?;
+            (*inner).sizes[idx] -= 1;
+            self.fixup(inner, idx, e.as_ptr());
+            Some(e)
         }
     }
 
@@ -657,13 +617,13 @@ impl<V> FbTreeMap<V> {
     /// `sizes[i]` has already been decremented. `removed` must be the entry
     /// just detached from the subtree of `children[i]`, still allocated (it
     /// is only compared by address, never dereferenced).
-    unsafe fn fixup(&mut self, inner: *mut Inner<V>, i: usize, removed: *mut Entry<V>) {
+    unsafe fn fixup(&mut self, inner: *mut Inner<V>, i: usize, removed: *const Entry<V>) {
         // SAFETY: `inner` is a live inner node; `removed` is still allocated,
         // so comparing anchors against it is meaningful.
         unsafe {
             let n = inner as *mut Node<V>;
             let len = (*n).len as usize;
-            let c = (*inner).children[i];
+            let c = (*inner).children[i].cast_mut();
             let clen = (*c).len as usize;
             if clen == 0 {
                 self.release_node(c);
@@ -672,7 +632,7 @@ impl<V> FbTreeMap<V> {
             }
             if clen < MIN_FILL {
                 if i > 0 {
-                    let l = (*inner).children[i - 1];
+                    let l = (*inner).children[i - 1].cast_mut();
                     if (*l).len as usize + clen <= MERGE_MAX {
                         append_node(l, c);
                         self.release_node(c);
@@ -692,7 +652,7 @@ impl<V> FbTreeMap<V> {
                     }
                 }
                 if i + 1 < len {
-                    let r = (*inner).children[i + 1];
+                    let r = (*inner).children[i + 1].cast_mut();
                     if clen + (*r).len as usize <= MERGE_MAX {
                         append_node(c, r);
                         self.release_node(r);
@@ -715,13 +675,14 @@ impl<V> FbTreeMap<V> {
     ///
     /// # Safety
     /// `n` must be a live node of this tree that holds no entries or children
-    /// any more; the caller must drop its slot from the parent.
+    /// any more; the caller must drop its slot from the parent, or reset `root`
+    /// if it has none.
     unsafe fn release_node(&mut self, n: *mut Node<V>) {
         // SAFETY: `n` is a live node no longer referenced by its parent.
         unsafe {
             if (*n).height == 0 {
                 let leaf = n as *mut Leaf<V>;
-                let (prev, next) = ((*leaf).prev, (*leaf).next);
+                let (prev, next) = ((*leaf).prev.cast_mut(), (*leaf).next.cast_mut());
                 if prev.is_null() {
                     self.head = next;
                 } else {
@@ -745,12 +706,7 @@ impl<V> FbTreeMap<V> {
     pub(crate) fn seek(&self, key: &[u8]) -> Pos<V> {
         let mut n = self.root;
         if n.is_null() {
-            return Pos {
-                leaf: ptr::null_mut(),
-                idx: 0,
-                rank: 0,
-                eq: false,
-            };
+            return self.end_pos();
         }
         let mut q = 0;
         let mut rank = 0;
@@ -760,7 +716,7 @@ impl<V> FbTreeMap<V> {
                 let fd = search(n, key, q);
                 if (*n).height == 0 {
                     return Pos {
-                        leaf: n as *mut Leaf<V>,
+                        leaf: n as *const Leaf<V>,
                         idx: fd.idx,
                         rank: rank + fd.idx,
                         eq: fd.eq,
@@ -769,7 +725,7 @@ impl<V> FbTreeMap<V> {
                 if fd.idx == (*n).len as usize {
                     return self.end_pos();
                 }
-                let inner = n as *mut Inner<V>;
+                let inner = n as *const Inner<V>;
                 rank += (&(*inner).sizes)[..fd.idx].iter().sum::<usize>();
                 q = child_hint(n, &fd, fd.idx, key, q);
                 n = (*inner).children[fd.idx];
@@ -828,7 +784,7 @@ impl<V> FbTreeMap<V> {
         // guarantees the loop finds a child at every level.
         unsafe {
             while (*n).height > 0 {
-                let inner = n as *mut Inner<V>;
+                let inner = n as *const Inner<V>;
                 let mut i = 0;
                 loop {
                     let s = *(*inner).sizes.get_unchecked(i);
@@ -842,7 +798,7 @@ impl<V> FbTreeMap<V> {
             }
         }
         Pos {
-            leaf: n as *mut Leaf<V>,
+            leaf: n as *const Leaf<V>,
             idx: rem,
             rank: r,
             eq: true,
@@ -871,7 +827,7 @@ impl<V> FbTreeMap<V> {
         // SAFETY: `rank < len`, so `pos` addresses a live entry.
         unsafe {
             let e = (*pos.leaf).base.keys[pos.idx];
-            Some((Entry::key(e), &(*e).value))
+            Some(Entry::pair(e))
         }
     }
 
@@ -986,7 +942,7 @@ pub(crate) unsafe fn free_nodes_only<V>(n: *mut Node<V>) {
         if (*n).height > 0 {
             let inner = n as *mut Inner<V>;
             for i in 0..(*n).len as usize {
-                free_nodes_only((*inner).children[i]);
+                free_nodes_only((*inner).children[i].cast_mut());
             }
         }
         free_node(n);

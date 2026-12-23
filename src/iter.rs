@@ -3,7 +3,7 @@
 use alloc::boxed::Box;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
-use core::ptr;
+use core::ptr::NonNull;
 
 use crate::map::{free_nodes_only, Pos};
 use crate::node::{Entry, Leaf, Node};
@@ -15,11 +15,11 @@ use crate::node::{Entry, Leaf, Node};
 /// from the back. `remaining` alone decides when iteration stops, so the two
 /// cursors never need to be compared.
 pub(crate) struct RawRange<V> {
-    pub(crate) front: *mut Leaf<V>,
-    pub(crate) front_idx: usize,
-    pub(crate) back: *mut Leaf<V>,
-    pub(crate) back_idx: usize,
-    pub(crate) remaining: usize,
+    front: *const Leaf<V>,
+    front_idx: usize,
+    back: *const Leaf<V>,
+    back_idx: usize,
+    remaining: usize,
 }
 
 impl<V> Clone for RawRange<V> {
@@ -45,9 +45,9 @@ impl<V> RawRange<V> {
     /// The tree the range was created from must be alive and structurally
     /// unmodified since then.
     #[inline]
-    unsafe fn next(&mut self) -> *mut Entry<V> {
+    unsafe fn next(&mut self) -> Option<NonNull<Entry<V>>> {
         if self.remaining == 0 {
-            return ptr::null_mut();
+            return None;
         }
         // SAFETY: `remaining > 0` means there is an entry at or after the
         // front cursor; leaves are never empty, so one hop suffices.
@@ -59,16 +59,16 @@ impl<V> RawRange<V> {
             let e = *(*self.front).base.keys.get_unchecked(self.front_idx);
             self.front_idx += 1;
             self.remaining -= 1;
-            e
+            NonNull::new(e.cast_mut())
         }
     }
 
     /// # Safety
     /// Same as [`RawRange::next`].
     #[inline]
-    unsafe fn next_back(&mut self) -> *mut Entry<V> {
+    unsafe fn next_back(&mut self) -> Option<NonNull<Entry<V>>> {
         if self.remaining == 0 {
-            return ptr::null_mut();
+            return None;
         }
         // SAFETY: `remaining > 0` means there is an entry before the back
         // cursor; leaves are never empty, so one hop suffices.
@@ -79,7 +79,8 @@ impl<V> RawRange<V> {
             }
             self.back_idx -= 1;
             self.remaining -= 1;
-            *(*self.back).base.keys.get_unchecked(self.back_idx)
+            let e = *(*self.back).base.keys.get_unchecked(self.back_idx);
+            NonNull::new(e.cast_mut())
         }
     }
 
@@ -105,7 +106,105 @@ impl<V> RawRange<V> {
             }
         }
     }
+
+    /// Like [`RawRange::skip`], from the back.
+    ///
+    /// # Safety
+    /// Same as [`RawRange::next`].
+    #[inline]
+    unsafe fn skip_back(&mut self, mut n: usize) {
+        if n >= self.remaining {
+            self.remaining = 0;
+            return;
+        }
+        self.remaining -= n;
+        // SAFETY: there is still an entry before the back cursor, so the chain
+        // does not end before the leaf that holds it.
+        unsafe {
+            while n > self.back_idx {
+                n -= self.back_idx;
+                self.back = (*self.back).prev;
+                self.back_idx = (*self.back).base.len as usize;
+            }
+        }
+        self.back_idx -= n;
+    }
 }
+
+/// `min` and `max` of an iterator whose items are in ascending order. (Entries
+/// are ordered by their keys, and no two keys are equal.)
+macro_rules! min_and_max_at_the_ends {
+    () => {
+        fn min(mut self) -> Option<Self::Item>
+        where
+            Self::Item: Ord,
+        {
+            self.next()
+        }
+
+        fn max(mut self) -> Option<Self::Item>
+        where
+            Self::Item: Ord,
+        {
+            self.next_back()
+        }
+    };
+}
+pub(crate) use min_and_max_at_the_ends;
+
+/// Implements the iterator traits for a type that wraps one of the iterators over
+/// entries, or another such type, as its only field. `$convert` turns an item of
+/// that one into an `$item`; `$methods` are further methods of `Iterator`.
+///
+/// Every method that can skip entries is passed on, because the default would go
+/// through them one by one.
+macro_rules! wrap_iterator {
+    ([$($generics:tt)*] $wrapper:ty, $item:ty, $convert:expr, { $($methods:tt)* }) => {
+        impl<$($generics)*> Iterator for $wrapper {
+            type Item = $item;
+
+            #[inline]
+            fn next(&mut self) -> Option<Self::Item> {
+                self.0.next().map($convert)
+            }
+
+            fn size_hint(&self) -> (usize, Option<usize>) {
+                self.0.size_hint()
+            }
+
+            fn count(self) -> usize {
+                self.0.count()
+            }
+
+            fn last(mut self) -> Option<Self::Item> {
+                self.next_back()
+            }
+
+            #[inline]
+            fn nth(&mut self, n: usize) -> Option<Self::Item> {
+                self.0.nth(n).map($convert)
+            }
+
+            $($methods)*
+        }
+
+        impl<$($generics)*> DoubleEndedIterator for $wrapper {
+            #[inline]
+            fn next_back(&mut self) -> Option<Self::Item> {
+                self.0.next_back().map($convert)
+            }
+
+            #[inline]
+            fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+                self.0.nth_back(n).map($convert)
+            }
+        }
+
+        impl<$($generics)*> ExactSizeIterator for $wrapper {}
+        impl<$($generics)*> core::iter::FusedIterator for $wrapper {}
+    };
+}
+pub(crate) use wrap_iterator;
 
 /// Iterator over `(&[u8], &V)` in ascending key order.
 pub struct Iter<'a, V> {
@@ -142,14 +241,7 @@ impl<'a, V> Iterator for Iter<'a, V> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         // SAFETY: the map is borrowed for `'a`, so it is alive and unmodified.
-        unsafe {
-            let e = self.raw.next();
-            if e.is_null() {
-                None
-            } else {
-                Some((Entry::key(e), &(*e).value))
-            }
-        }
+        unsafe { self.raw.next().map(|e| Entry::pair(e.as_ptr())) }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -170,20 +262,22 @@ impl<'a, V> Iterator for Iter<'a, V> {
         unsafe { self.raw.skip(n) };
         self.next()
     }
+
+    min_and_max_at_the_ends!();
 }
 
 impl<V> DoubleEndedIterator for Iter<'_, V> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         // SAFETY: as in `next`.
-        unsafe {
-            let e = self.raw.next_back();
-            if e.is_null() {
-                None
-            } else {
-                Some((Entry::key(e), &(*e).value))
-            }
-        }
+        unsafe { self.raw.next_back().map(|e| Entry::pair(e.as_ptr())) }
+    }
+
+    #[inline]
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        // SAFETY: as in `next`.
+        unsafe { self.raw.skip_back(n) };
+        self.next_back()
     }
 }
 
@@ -193,6 +287,16 @@ impl<V> FusedIterator for Iter<'_, V> {}
 /// Iterator over `(&[u8], &mut V)` in ascending key order.
 pub struct IterMut<'a, V> {
     raw: RawRange<V>,
+    /// Makes the type invariant in `V`, as `&'a mut V` is. `RawRange` does not, and
+    /// without it safe code could write a short-lived reference into a map of
+    /// long-lived ones:
+    ///
+    /// ```compile_fail
+    /// use feature_btree::iter::IterMut;
+    /// fn shorten<'a>(it: IterMut<'a, &'static str>) -> IterMut<'a, &'a str> {
+    ///     it
+    /// }
+    /// ```
     _marker: PhantomData<&'a mut V>,
 }
 
@@ -217,14 +321,7 @@ impl<'a, V> Iterator for IterMut<'a, V> {
     fn next(&mut self) -> Option<Self::Item> {
         // SAFETY: the map is mutably borrowed for `'a`; every entry is
         // yielded at most once, so the `&mut V` do not alias.
-        unsafe {
-            let e = self.raw.next();
-            if e.is_null() {
-                None
-            } else {
-                Some((Entry::key(e), &mut (*e).value))
-            }
-        }
+        unsafe { self.raw.next().map(|e| Entry::pair_mut(e.as_ptr())) }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -245,20 +342,22 @@ impl<'a, V> Iterator for IterMut<'a, V> {
         unsafe { self.raw.skip(n) };
         self.next()
     }
+
+    min_and_max_at_the_ends!();
 }
 
 impl<V> DoubleEndedIterator for IterMut<'_, V> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
         // SAFETY: as in `next`.
-        unsafe {
-            let e = self.raw.next_back();
-            if e.is_null() {
-                None
-            } else {
-                Some((Entry::key(e), &mut (*e).value))
-            }
-        }
+        unsafe { self.raw.next_back().map(|e| Entry::pair_mut(e.as_ptr())) }
+    }
+
+    #[inline]
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        // SAFETY: as in `next`.
+        unsafe { self.raw.skip_back(n) };
+        self.next_back()
     }
 }
 
@@ -274,36 +373,7 @@ impl<V> Clone for Keys<'_, V> {
     }
 }
 
-impl<'a, V> Iterator for Keys<'a, V> {
-    type Item = &'a [u8];
-    #[inline]
-    fn next(&mut self) -> Option<&'a [u8]> {
-        self.0.next().map(|(k, _)| k)
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
-    }
-    fn count(self) -> usize {
-        self.0.count()
-    }
-    fn last(mut self) -> Option<Self::Item> {
-        self.next_back()
-    }
-    #[inline]
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.0.nth(n).map(|(k, _)| k)
-    }
-}
-
-impl<V> DoubleEndedIterator for Keys<'_, V> {
-    #[inline]
-    fn next_back(&mut self) -> Option<Self::Item> {
-        self.0.next_back().map(|(k, _)| k)
-    }
-}
-
-impl<V> ExactSizeIterator for Keys<'_, V> {}
-impl<V> FusedIterator for Keys<'_, V> {}
+wrap_iterator!(['a, V] Keys<'a, V>, &'a [u8], |(k, _)| k, { min_and_max_at_the_ends!(); });
 
 /// Iterator over the values in ascending key order.
 pub struct Values<'a, V>(pub(crate) Iter<'a, V>);
@@ -314,74 +384,16 @@ impl<V> Clone for Values<'_, V> {
     }
 }
 
-impl<'a, V> Iterator for Values<'a, V> {
-    type Item = &'a V;
-    #[inline]
-    fn next(&mut self) -> Option<&'a V> {
-        self.0.next().map(|(_, v)| v)
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
-    }
-    fn count(self) -> usize {
-        self.0.count()
-    }
-    fn last(mut self) -> Option<Self::Item> {
-        self.next_back()
-    }
-    #[inline]
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.0.nth(n).map(|(_, v)| v)
-    }
-}
-
-impl<V> DoubleEndedIterator for Values<'_, V> {
-    #[inline]
-    fn next_back(&mut self) -> Option<Self::Item> {
-        self.0.next_back().map(|(_, v)| v)
-    }
-}
-
-impl<V> ExactSizeIterator for Values<'_, V> {}
-impl<V> FusedIterator for Values<'_, V> {}
+wrap_iterator!(['a, V] Values<'a, V>, &'a V, |(_, v)| v, {});
 
 /// Iterator over mutable values in ascending key order.
 pub struct ValuesMut<'a, V>(pub(crate) IterMut<'a, V>);
 
-impl<'a, V> Iterator for ValuesMut<'a, V> {
-    type Item = &'a mut V;
-    #[inline]
-    fn next(&mut self) -> Option<&'a mut V> {
-        self.0.next().map(|(_, v)| v)
-    }
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.0.size_hint()
-    }
-    fn count(self) -> usize {
-        self.0.count()
-    }
-    fn last(mut self) -> Option<Self::Item> {
-        self.next_back()
-    }
-    #[inline]
-    fn nth(&mut self, n: usize) -> Option<Self::Item> {
-        self.0.nth(n).map(|(_, v)| v)
-    }
-}
-
-impl<V> DoubleEndedIterator for ValuesMut<'_, V> {
-    #[inline]
-    fn next_back(&mut self) -> Option<Self::Item> {
-        self.0.next_back().map(|(_, v)| v)
-    }
-}
-
-impl<V> ExactSizeIterator for ValuesMut<'_, V> {}
-impl<V> FusedIterator for ValuesMut<'_, V> {}
+wrap_iterator!(['a, V] ValuesMut<'a, V>, &'a mut V, |(_, v)| v, {});
 
 /// Owning iterator over `(Box<[u8]>, V)` in ascending key order.
 pub struct IntoIter<V> {
-    root: *mut Node<V>,
+    root: *const Node<V>,
     raw: RawRange<V>,
     _marker: PhantomData<Box<(Box<[u8]>, V)>>,
 }
@@ -392,7 +404,7 @@ unsafe impl<V: Send> Send for IntoIter<V> {}
 unsafe impl<V: Sync> Sync for IntoIter<V> {}
 
 impl<V> IntoIter<V> {
-    pub(crate) fn new(root: *mut Node<V>, raw: RawRange<V>) -> Self {
+    pub(crate) fn new(root: *const Node<V>, raw: RawRange<V>) -> Self {
         IntoIter {
             root,
             raw,
@@ -406,12 +418,8 @@ impl<V> IntoIter<V> {
     fn free_entries(&mut self) {
         // SAFETY: as in `next`.
         unsafe {
-            loop {
-                let e = self.raw.next();
-                if e.is_null() {
-                    break;
-                }
-                drop(Entry::free(e));
+            while let Some(e) = self.raw.next() {
+                drop(Entry::free(e.as_ptr()));
             }
         }
     }
@@ -423,14 +431,7 @@ impl<V> Iterator for IntoIter<V> {
     fn next(&mut self) -> Option<Self::Item> {
         // SAFETY: the nodes stay allocated until `drop`; each entry is
         // yielded (and freed) exactly once.
-        unsafe {
-            let e = self.raw.next();
-            if e.is_null() {
-                None
-            } else {
-                Some(Entry::into_parts(e))
-            }
-        }
+        unsafe { self.raw.next().map(|e| Entry::into_parts(e.as_ptr())) }
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -441,14 +442,7 @@ impl<V> Iterator for IntoIter<V> {
 impl<V> DoubleEndedIterator for IntoIter<V> {
     fn next_back(&mut self) -> Option<Self::Item> {
         // SAFETY: as in `next`.
-        unsafe {
-            let e = self.raw.next_back();
-            if e.is_null() {
-                None
-            } else {
-                Some(Entry::into_parts(e))
-            }
-        }
+        unsafe { self.raw.next_back().map(|e| Entry::into_parts(e.as_ptr())) }
     }
 }
 
@@ -465,7 +459,7 @@ impl<V> Drop for IntoIter<V> {
                 self.0.free_entries();
                 if !self.0.root.is_null() {
                     // SAFETY: the iterator owns the nodes and is done with them.
-                    unsafe { free_nodes_only(self.0.root) };
+                    unsafe { free_nodes_only(self.0.root.cast_mut()) };
                 }
             }
         }
