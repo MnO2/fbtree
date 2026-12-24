@@ -11,38 +11,21 @@
 //! rounding and bookkeeping come on top and depend on the allocator).
 //! `docs/benchmarks.md` records the published results.
 
+#[path = "../tests/common/alloc.rs"]
+mod alloc;
+#[path = "../tests/common/mod.rs"]
+mod common;
+use alloc::live;
+use common::Rng;
 use feature_btree::FbTreeSet;
-use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-
-/// Global allocator that tracks the number of live requested bytes.
-struct Counting;
-static LIVE: AtomicUsize = AtomicUsize::new(0);
-
-// SAFETY: forwards to the system allocator unchanged; only counts bytes.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        LIVE.fetch_add(layout.size(), Relaxed);
-        // SAFETY: same contract as the caller's.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        LIVE.fetch_sub(layout.size(), Relaxed);
-        // SAFETY: same contract as the caller's.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: Counting = Counting;
 
 /// Bytes per key that the container built by `build` holds live, not counting
 /// the `key_bytes` of key payload.
 fn overhead<T>(n: usize, key_bytes: usize, build: impl FnOnce() -> T) -> f64 {
-    let before = LIVE.load(Relaxed);
+    let (_, before) = live();
     let container = build();
-    let used = LIVE.load(Relaxed) - before;
+    let used = live().1 - before;
     drop(container);
     (used as f64 - key_bytes as f64) / n as f64
 }
@@ -75,14 +58,7 @@ fn report(label: &str, keys: &[Vec<u8>]) {
 
 fn main() {
     let n = 1_000_000usize;
-    let mut state = 1u64;
-    let mut next = move || {
-        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = state;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    };
+    let mut rng = Rng(1);
     println!("overhead per key in bytes ({n} keys), excluding the key bytes");
     println!(
         "  {:<34} {:>8} {:>20}   {:>5}",
@@ -92,10 +68,10 @@ fn main() {
     report("20-byte keys, inserted ascending", &seq);
     let mut shuffled = seq.clone();
     for i in (1..n).rev() {
-        shuffled.swap(i, (next() % (i as u64 + 1)) as usize);
+        shuffled.swap(i, rng.below(i as u64 + 1) as usize);
     }
     report("20-byte keys, inserted randomly", &shuffled);
-    let small: Vec<Vec<u8>> = (0..n).map(|_| next().to_be_bytes().to_vec()).collect();
+    let small: Vec<Vec<u8>> = (0..n).map(|_| rng.next().to_be_bytes().to_vec()).collect();
     report("8-byte keys, inserted randomly", &small);
 
     // For reference, the best case of `BTreeSet`: `collect()` sorts the input

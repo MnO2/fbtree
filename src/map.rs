@@ -86,6 +86,16 @@ enum Ins<V> {
     Split(*mut Node<V>),
 }
 
+/// How an insertion finds its place in the current node.
+#[derive(Clone, Copy)]
+enum Way {
+    /// Search for the key, with this hint (see [`search`]).
+    Search(usize),
+    /// The key is greater than every key in the tree and goes to the very end.
+    /// Carries the length of its common prefix with the current maximum.
+    Append(usize),
+}
+
 /// What a removal is looking for.
 #[derive(Clone, Copy)]
 enum Target<'a> {
@@ -283,11 +293,11 @@ impl<V> FbTreeMap<V> {
             // Fast path for ascending inserts: one comparison against the
             // current maximum replaces the search at every level.
             let max = Entry::key(last_key(self.tail as *const Node<V>));
-            let append = match cmp_lcp(key, max) {
-                (Ordering::Greater, l) => Some(l),
-                _ => None,
+            let way = match cmp_lcp(key, max) {
+                (Ordering::Greater, l) => Way::Append(l),
+                _ => Way::Search(0),
             };
-            match self.insert_rec(self.root.cast_mut(), key, value, 0, append, true, true) {
+            match self.insert_rec(self.root.cast_mut(), key, value, way, true, true) {
                 Ins::Replaced(old) => Some(old),
                 Ins::Inserted => {
                     self.len += 1;
@@ -310,30 +320,26 @@ impl<V> FbTreeMap<V> {
 
     /// Inserts into the subtree of `n`.
     ///
-    /// `append` is `Some(lcp(key, current maximum))` when `key` is known to
-    /// be greater than every key in the tree. `first` / `last` tell whether
-    /// `n` lies on the leftmost / rightmost spine.
+    /// `first` / `last` tell whether `n` lies on the leftmost / rightmost spine.
     ///
     /// # Safety
-    /// `n` must be a live, non-empty node of this tree and `q` a valid search
-    /// hint for it (see [`search`]). If `append` is `Some`, `n` must lie on
-    /// the rightmost spine.
-    #[allow(clippy::too_many_arguments)]
+    /// `n` must be a live, non-empty node of this tree, and what `way` says must
+    /// be true: the hint of a `Search` is valid for `n`, and for an `Append`, `n`
+    /// lies on the rightmost spine.
     unsafe fn insert_rec(
         &mut self,
         n: *mut Node<V>,
         key: &[u8],
         value: V,
-        q: usize,
-        append: Option<usize>,
+        way: Way,
         first: bool,
         last: bool,
     ) -> Ins<V> {
         // SAFETY: `n` is a live node of this tree; see `insert`.
         unsafe {
             let len = (*n).len as usize;
-            let fd = match append {
-                Some(l) => {
+            let fd = match way {
+                Way::Append(l) => {
                     // On the rightmost spine the node's last key *is* the
                     // tree maximum, which carries the node prefix. `key`
                     // shares exactly `l` bytes with that maximum and is
@@ -347,7 +353,7 @@ impl<V> FbTreeMap<V> {
                         feat: if ok { feature(key, p) } else { 0 },
                     }
                 }
-                None => search(n, key, q),
+                Way::Search(q) => search(n, key, q),
             };
             if fd.eq {
                 let e = (*(*n).keys.get_unchecked(fd.idx)).cast_mut();
@@ -360,14 +366,13 @@ impl<V> FbTreeMap<V> {
             let inner = n as *mut Inner<V>;
             let new_max = fd.idx == len;
             let i = if new_max { len - 1 } else { fd.idx };
-            let hint = if append.is_some() {
-                0
-            } else {
-                child_hint(n, &fd, i, key, q)
+            let way = match way {
+                Way::Append(_) => way,
+                Way::Search(q) => Way::Search(child_hint(n, &fd, i, key, q)),
             };
             let child = (*inner).children[i].cast_mut();
             let (cf, cl) = (first && i == 0, last && i + 1 == len);
-            match self.insert_rec(child, key, value, hint, append, cf, cl) {
+            match self.insert_rec(child, key, value, way, cf, cl) {
                 Ins::Replaced(old) => Ins::Replaced(old),
                 Ins::Inserted => {
                     (*inner).sizes[i] += 1;
@@ -893,6 +898,15 @@ impl<V> FbTreeMap<V> {
     /// let m: FbTreeMap<u32> = [("a", 1), ("b", 2), ("c", 3)].into_iter().collect();
     /// let got: Vec<_> = m.range("b"..).map(|(k, v)| (k, *v)).collect();
     /// assert_eq!(got, [(&b"b"[..], 2), (b"c", 3)]);
+    /// ```
+    ///
+    /// A byte-string literal is an array, for which the compiler cannot tell what
+    /// `K` is. Make it a slice:
+    ///
+    /// ```
+    /// # use feature_btree::FbTreeMap;
+    /// # let m: FbTreeMap<u32> = [("a", 1), ("b", 2), ("c", 3)].into_iter().collect();
+    /// assert_eq!(m.range(&b"b"[..]..).count(), 2);
     /// ```
     pub fn range<K, R>(&self, range: R) -> Iter<'_, V>
     where

@@ -112,6 +112,9 @@ Things to know:
 * Keys are copied into the tree on insert and may be at most `u32::MAX` bytes
   long. `remove_entry`, `pop_first` and `pop_last` hand the key back as
   `Box<[u8]>`.
+* `range` takes bounds of any type that is `AsRef<[u8]>`, such as `m.range("b"..)`.
+  With a byte-string literal, which is an array, the compiler cannot tell which
+  type is meant; make it a slice: `m.range(&b"b"[..]..)`.
 * `rank(key)` returns `Ok(r)` if the key is present and `Err(r)` if not, where
   `r` is the number of smaller keys, in the manner of `slice::binary_search`.
 
@@ -292,8 +295,9 @@ traces on both sides and requires identical output:
   implemented). `Send`/`Sync` follow the usual rules for owned containers.
 * No bulk loading, no range deletion, no entry API, no `retain`.
 * Deletion does not maintain the textbook "every node at least half full": a
-  node below half full merges only when a sibling has room, and the height only
-  shrinks when the root is left with a single child.
+  node below half full merges only when a sibling has room at that moment, and
+  the height only shrinks when the root is left with a single child. Removals in
+  an unfavourable pattern can leave the leaves about a quarter full.
 * The node layout is tuned for 64-bit targets. There are no SIMD intrinsics:
   the feature comparison relies on LLVM auto-vectorisation, which was confirmed
   by inspecting the aarch64 binary (NEON `cmhi`/`cmhs`). All published numbers
@@ -316,7 +320,7 @@ tests/
   model.rs        differential tests against std's BTreeMap
   cost.rs         allocations and nodes, counted
   conformance.rs  Rust against the executable Lean model
-  common/         deterministic RNG and key generators
+  common/         deterministic RNG, key generators and a counting allocator
 benches/
   throughput.rs   ns/op against BTreeMap
   memory.rs       bytes/key against BTreeSet

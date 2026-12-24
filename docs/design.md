@@ -160,7 +160,10 @@ code exploits that:
   all features of that node;
 * the prefix is extended to the exact longest common prefix only after a
   split, when both halves are rewritten anyway (`tighten`);
-* removing a key never changes it.
+* taking a key out of a leaf leaves its prefix alone, but the repair of the
+  nodes above can shrink a prefix: a new first or last anchor may share less with
+  the others than the removed one did, and two merged nodes keep only what the
+  keys of both share.
 
 ## 4. Insertion
 
@@ -225,9 +228,13 @@ each inner node on the way back up (`fixup`):
 
 Keys are never redistributed between siblings. As a result the tree does not
 guarantee the textbook "every node at least half full": a small node next to
-siblings that are too full to merge with simply stays small until it empties
-or a sibling shrinks. The height shrinks when an inner root is left with a
-single child.
+siblings that are too full to merge with simply stays small. Whether it fits by
+now is only looked at when a key is removed below the small node itself, or below
+a sibling that is less than half full as well. A sibling that shrinks to exactly
+half does not trigger a merge, so leaves with 1 and with 30 keys in turn, about a
+quarter full on average, stay as they are. Checking the siblings on every removal
+would avoid that at the price of a cache miss each time. The height shrinks when an
+inner root is left with a single child.
 
 `pop_first` and `pop_last` use the same code with a different target: they
 walk the leftmost or rightmost spine without comparing any keys.
@@ -255,8 +262,9 @@ entries in between. That is why every iterator knows its exact length
 the same with positions found by rank.
 
 `count` and `last` therefore do not walk the range, and neither do `min` and `max`
-if the items are in key order. `nth` and `nth_back` go from leaf to leaf. Only the
-owning iterator steps through every entry, since it has to free them.
+if the items are in key order. `nth` and `nth_back` go from leaf to leaf. The
+owning iterator has to step through the entries it leaves out, since it frees
+them, but it does not copy their keys.
 
 ## 8. Invariants
 

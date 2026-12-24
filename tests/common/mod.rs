@@ -1,6 +1,8 @@
-//! Shared helpers: a tiny deterministic RNG and key generators, so the test
-//! suite needs no external crates.
+//! Shared helpers: a tiny deterministic RNG and key generators, so the tests
+//! and the benchmarks need no external crates.
 #![allow(dead_code)]
+
+use feature_btree::FbTreeMap;
 
 pub struct Rng(pub u64);
 
@@ -79,4 +81,14 @@ pub fn gen_key(rng: &mut Rng, d: Dist) -> Vec<u8> {
             k
         }
     }
+}
+
+/// Number of leaves and of inner nodes, read off the printed shape of the tree.
+pub fn count_nodes<V>(m: &FbTreeMap<V>) -> (usize, usize) {
+    // The printed shape of the empty map has a pair of brackets, too.
+    if m.is_empty() {
+        return (0, 0);
+    }
+    let shape = m.debug_shape();
+    (shape.matches('[').count(), shape.matches('(').count())
 }

@@ -99,7 +99,8 @@ impl FbTreeSet {
         Iter(self.map.keys())
     }
 
-    /// Iterates over the keys in `range`, in ascending order.
+    /// Iterates over the keys in `range`, in ascending order. A bound that is a
+    /// byte-string literal has to be made a slice, see [`FbTreeMap::range`].
     pub fn range<K, R>(&self, range: R) -> Iter<'_>
     where
         K: AsRef<[u8]> + ?Sized,
@@ -124,10 +125,22 @@ impl FbTreeSet {
 #[derive(Clone)]
 pub struct Iter<'a>(iter::Keys<'a, ()>);
 
+impl fmt::Debug for Iter<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
 wrap_iterator!(['a] Iter<'a>, &'a [u8], |k| k, { min_and_max_at_the_ends!(); });
 
 /// Owning iterator over the keys of an [`FbTreeSet`].
 pub struct IntoIter(iter::IntoIter<()>);
+
+impl fmt::Debug for IntoIter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        iter::Keys(self.0.rest()).fmt(f)
+    }
+}
 
 wrap_iterator!([] IntoIter, Box<[u8]>, |(k, _)| k, { min_and_max_at_the_ends!(); });
 

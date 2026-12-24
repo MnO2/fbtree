@@ -170,6 +170,8 @@ fn check_iterators(rng: &mut Rng, d: Dist, m: &mut FbTreeMap<u64>, model: &mut B
     check_shortcuts(rng, m.keys(), model.keys().map(|k| &k[..]));
     check_shortcuts(rng, m.values(), model.values());
     check_shortcuts(rng, m.values_mut(), model.values_mut());
+    let owned = model.iter().map(|(k, v)| (Box::from(&k[..]), *v));
+    check_shortcuts(rng, m.clone().into_iter(), owned);
 }
 
 /// Applies `ops` random operations to both maps and compares every result.
@@ -281,11 +283,6 @@ fn run(seed: u64, d: Dist, ops: usize, full_check_every: usize) {
     assert_eq!(m.debug_shape(), "[]");
 }
 
-/// Number of leaves, read off the printed shape of the tree.
-fn count_leaves<V>(m: &FbTreeMap<V>) -> usize {
-    m.debug_shape().matches('[').count()
-}
-
 /// Operations per run, scaled down under Miri and at fanout 4.
 fn ops() -> usize {
     if cfg!(miri) {
@@ -391,6 +388,50 @@ fn trait_impls() {
     assert!(s.is_empty() && s == FbTreeSet::new());
 }
 
+/// Printing an iterator shows what it has not yielded yet, and does not advance
+/// it. For the mutable ones, the references already handed out stay usable.
+#[test]
+fn iterators_print_the_rest() {
+    let mut m: FbTreeMap<u8> = [("a", 1), ("b", 2), ("c", 3), ("d", 4)].into_iter().collect();
+    let s: FbTreeSet = ["a", "b", "c"].into_iter().collect();
+    let entries = r#"[("b", 2), ("c", 3)]"#;
+
+    let mut it = m.iter();
+    let _ends = (it.next(), it.next_back());
+    assert_eq!(format!("{it:?}"), entries);
+    assert_eq!(it.len(), 2);
+    let mut it = m.keys();
+    it.next();
+    assert_eq!(format!("{it:?}"), r#"["b", "c", "d"]"#);
+    let mut it = m.values();
+    it.next();
+    assert_eq!(format!("{it:?}"), "[2, 3, 4]");
+
+    let mut it = m.iter_mut();
+    let (Some((_, first)), Some((_, last))) = (it.next(), it.next_back()) else {
+        panic!("the map has four entries");
+    };
+    assert_eq!(format!("{it:?}"), entries);
+    std::mem::swap(first, last);
+    assert_eq!(it.next().map(|(_, v)| *v), Some(2));
+    let mut it = m.values_mut();
+    let first = it.next().unwrap();
+    assert_eq!(format!("{it:?}"), "[2, 3, 1]");
+    *first += 1;
+
+    let mut it = m.into_iter();
+    let _ends = (it.next(), it.next_back());
+    assert_eq!(format!("{it:?}"), entries);
+    assert_eq!(it.count(), 2);
+
+    let mut it = s.iter();
+    it.next();
+    assert_eq!(format!("{it:?}"), r#"["b", "c"]"#);
+    let mut it = s.into_iter();
+    it.next_back();
+    assert_eq!(format!("{it:?}"), r#"["a", "b"]"#);
+}
+
 /// A map of long-lived references can be used where one of shorter-lived ones is
 /// asked for, like a `BTreeMap`, and so can its iterators. That this compiles is
 /// the test. (`IterMut` must not allow it, see there.)
@@ -452,12 +493,12 @@ fn ascending_and_descending_bulk() {
     // Sequential inserts must leave the nodes well filled: completely in
     // ascending order, up to the slack of a front split in descending order.
     if !cfg!(miri) {
-        let leaves = count_leaves(up.as_map());
+        let leaves = count_nodes(up.as_map()).0;
         assert!(
             leaves <= n as usize / NODE_CAPACITY + 2,
             "ascending inserts left {leaves} leaves"
         );
-        let leaves = count_leaves(down.as_map());
+        let leaves = count_nodes(down.as_map()).0;
         assert!(
             leaves <= n as usize / (NODE_CAPACITY - NODE_CAPACITY / 8) + 2,
             "descending inserts left {leaves} leaves"
@@ -495,9 +536,9 @@ fn churn_at_the_front_does_not_split_every_round() {
         let rounds = 50;
         let mut splits = 0;
         for _ in 0..rounds {
-            let before = count_leaves(&m);
+            let before = count_nodes(&m).0;
             m.insert(&0usize.to_be_bytes(), 0);
-            splits += usize::from(count_leaves(&m) > before);
+            splits += usize::from(count_nodes(&m).0 > before);
             assert_eq!(m.pop_first().map(|(_, v)| v), Some(0));
         }
         m.check_invariants();
@@ -565,6 +606,19 @@ fn panicking_destructor_does_not_leak_the_rest() {
         let mut it = Some(it);
         assert_eq!(panics(&mut || drop(it.take())), bad != 0 && bad != n - 1);
         assert_eq!(drops.take(), n - 2, "dropping the iterator, value {bad} panics");
+
+        // The owning iterator, while it skips entries: it stays usable.
+        for back in [false, true] {
+            let mut it = build().into_iter();
+            assert!(panics(&mut || drop(if back {
+                it.nth_back(n)
+            } else {
+                it.nth(n)
+            })));
+            assert_eq!(it.len(), if back { bad } else { n - 1 - bad });
+            drop(it);
+            assert_eq!(drops.take(), n, "skipping, value {bad} panics, back: {back}");
+        }
     }
 }
 

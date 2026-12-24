@@ -5,52 +5,12 @@
 //! front splits one, is tested in `model.rs`; that inserts keep the node
 //! prefixes as long as possible, in `src/debug.rs`.
 
+#[path = "common/alloc.rs"]
+mod alloc;
 mod common;
+use alloc::{live, made};
 use common::*;
 use feature_btree::{FbTreeMap, NODE_CAPACITY};
-use std::alloc::{GlobalAlloc, Layout, System};
-use std::cell::Cell;
-
-/// Global allocator that counts the live allocations of each thread and their
-/// total size. (The tests of this file run in parallel, one thread each.)
-struct Counting;
-
-thread_local! {
-    static LIVE: Cell<(isize, isize)> = const { Cell::new((0, 0)) };
-}
-
-fn count(allocations: isize, layout: Layout) {
-    let bytes = allocations * layout.size() as isize;
-    LIVE.with(|n| n.set((n.get().0 + allocations, n.get().1 + bytes)));
-}
-
-// SAFETY: forwards to the system allocator unchanged; only counts calls.
-unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        count(1, layout);
-        // SAFETY: same contract as the caller's.
-        unsafe { System.alloc(layout) }
-    }
-    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
-        count(-1, layout);
-        // SAFETY: same contract as the caller's.
-        unsafe { System.dealloc(ptr, layout) }
-    }
-}
-
-#[global_allocator]
-static GLOBAL: Counting = Counting;
-
-/// Number of live allocations and of live bytes.
-fn live() -> (isize, isize) {
-    LIVE.with(Cell::get)
-}
-
-/// Number of leaves and of inner nodes, read off the printed shape of the tree.
-fn count_nodes<V>(m: &FbTreeMap<V>) -> (usize, usize) {
-    let shape = m.debug_shape();
-    (shape.matches('[').count(), shape.matches('(').count())
-}
 
 /// A map holds one allocation per entry and one per node, and nothing else, at
 /// any time. A node that is unlinked but not freed shows up at once, and one
@@ -76,8 +36,7 @@ fn every_allocation_is_an_entry_or_a_node() {
             } else {
                 drop(m.pop_last());
             }
-            // The printed shape of the empty map has a pair of brackets, too.
-            let (leaves, inner) = if m.is_empty() { (0, 0) } else { count_nodes(&m) };
+            let (leaves, inner) = count_nodes(&m);
             assert_eq!(
                 live().0 - before.0,
                 (m.len() + leaves + inner) as isize,
@@ -120,4 +79,35 @@ fn removals_do_not_leave_a_trail_of_small_nodes() {
     let (leaves, _) = count_nodes(&m);
     println!("{leaves} leaves for {} keys", m.len());
     assert!(m.len() * 5 >= leaves * NODE_CAPACITY * 2, "less than 40% full");
+}
+
+/// The owning iterator hands out copies of the keys. It must not make one for an
+/// entry that it leaves out, but it has to free that entry.
+#[test]
+fn owning_iterator_copies_only_the_keys_it_returns() {
+    type IntoIter = feature_btree::iter::IntoIter<usize>;
+    type Item = (Box<[u8]>, usize);
+
+    let n = 5 * NODE_CAPACITY;
+    let m: FbTreeMap<usize> = (0..n).map(|i| (i.to_be_bytes(), i)).collect();
+    let check = |what: &str, want: Option<usize>, take: &dyn Fn(IntoIter) -> Option<Item>| {
+        let before = live();
+        let it = m.clone().into_iter();
+        let copies = made();
+        let got = take(it);
+        assert_eq!(made() - copies, usize::from(want.is_some()), "{what}");
+        assert_eq!(got.map(|(_, v)| v), want, "{what}");
+        assert_eq!(live(), before, "{what} leaks");
+    };
+    check("last", Some(n - 1), &|it| it.last());
+    check("min", Some(0), &|it| it.min());
+    check("max", Some(n - 1), &|it| it.max());
+    check("nth", Some(n - 2), &|mut it| it.nth(n - 2));
+    check("nth_back", Some(1), &|mut it| it.nth_back(n - 2));
+    check("nth past the end", None, &|mut it| it.nth(n));
+    check("nth_back past the end", None, &|mut it| it.nth_back(n));
+    check("count", None, &|it| {
+        assert_eq!(it.count(), n);
+        None
+    });
 }

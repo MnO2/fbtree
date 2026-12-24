@@ -11,6 +11,9 @@
 //! dependencies, dev-dependencies included. `docs/benchmarks.md` explains how
 //! each row is measured and records the published results.
 
+#[path = "../tests/common/mod.rs"]
+mod common;
+use common::Rng;
 use feature_btree::FbTreeMap;
 use std::collections::BTreeMap;
 use std::hint::black_box;
@@ -19,18 +22,6 @@ use std::time::Instant;
 
 /// The baseline: the standard library's B-tree with owned byte-string keys.
 type Baseline = BTreeMap<Box<[u8]>, u64>;
-
-/// splitmix64: deterministic, so every run benchmarks the same keys.
-struct Rng(u64);
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-}
 
 /// Fisher-Yates shuffle.
 fn shuffle<T>(v: &mut [T], rng: &mut Rng) {

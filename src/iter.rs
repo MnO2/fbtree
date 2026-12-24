@@ -1,11 +1,12 @@
 //! Iterators over [`FbTreeMap`](crate::FbTreeMap).
 
 use alloc::boxed::Box;
+use core::fmt;
 use core::iter::FusedIterator;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
-use crate::map::{free_nodes_only, Pos};
+use crate::map::{free_nodes_only, KeyFmt, Pos};
 use crate::node::{Entry, Leaf, Node};
 
 /// A double-ended cursor pair over the leaf chain.
@@ -235,6 +236,14 @@ impl<V> Clone for Iter<'_, V> {
     }
 }
 
+impl<V: fmt::Debug> fmt::Debug for Iter<'_, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list()
+            .entries(self.clone().map(|(k, v)| (KeyFmt(k), v)))
+            .finish()
+    }
+}
+
 impl<'a, V> Iterator for Iter<'a, V> {
     type Item = (&'a [u8], &'a V);
 
@@ -302,7 +311,7 @@ pub struct IterMut<'a, V> {
 
 // SAFETY: `IterMut` is semantically a collection of `&'a mut V`.
 unsafe impl<V: Send> Send for IterMut<'_, V> {}
-// SAFETY: sharing an `IterMut` gives no access to `V` at all.
+// SAFETY: sharing an `IterMut` only gives access to `&V`, see `rest`.
 unsafe impl<V: Sync> Sync for IterMut<'_, V> {}
 
 impl<V> IterMut<'_, V> {
@@ -311,6 +320,18 @@ impl<V> IterMut<'_, V> {
             raw,
             _marker: PhantomData,
         }
+    }
+
+    /// The entries not yet yielded, for looking at them. No `&mut V` to any of
+    /// them exists, and none can be handed out while `self` is borrowed.
+    fn rest(&self) -> Iter<'_, V> {
+        Iter::new(self.raw.clone())
+    }
+}
+
+impl<V: fmt::Debug> fmt::Debug for IterMut<'_, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.rest().fmt(f)
     }
 }
 
@@ -373,6 +394,12 @@ impl<V> Clone for Keys<'_, V> {
     }
 }
 
+impl<V> fmt::Debug for Keys<'_, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.clone().map(KeyFmt)).finish()
+    }
+}
+
 wrap_iterator!(['a, V] Keys<'a, V>, &'a [u8], |(k, _)| k, { min_and_max_at_the_ends!(); });
 
 /// Iterator over the values in ascending key order.
@@ -384,10 +411,22 @@ impl<V> Clone for Values<'_, V> {
     }
 }
 
+impl<V: fmt::Debug> fmt::Debug for Values<'_, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_list().entries(self.clone()).finish()
+    }
+}
+
 wrap_iterator!(['a, V] Values<'a, V>, &'a V, |(_, v)| v, {});
 
 /// Iterator over mutable values in ascending key order.
 pub struct ValuesMut<'a, V>(pub(crate) IterMut<'a, V>);
+
+impl<V: fmt::Debug> fmt::Debug for ValuesMut<'_, V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        Values(self.0.rest()).fmt(f)
+    }
+}
 
 wrap_iterator!(['a, V] ValuesMut<'a, V>, &'a mut V, |(_, v)| v, {});
 
@@ -400,7 +439,7 @@ pub struct IntoIter<V> {
 
 // SAFETY: `IntoIter` owns its entries like the map did.
 unsafe impl<V: Send> Send for IntoIter<V> {}
-// SAFETY: sharing an `IntoIter` gives no access to `V`.
+// SAFETY: sharing an `IntoIter` only gives access to `&V`, see `rest`.
 unsafe impl<V: Sync> Sync for IntoIter<V> {}
 
 impl<V> IntoIter<V> {
@@ -412,16 +451,40 @@ impl<V> IntoIter<V> {
         }
     }
 
-    /// Drops the entries not yet yielded. The cursor moves past an entry, and
-    /// its memory is released, before its value is dropped; if that panics,
-    /// calling this again continues with the next entry.
-    fn free_entries(&mut self) {
+    /// The entries not yet yielded, for looking at them.
+    pub(crate) fn rest(&self) -> Iter<'_, V> {
+        Iter::new(self.raw.clone())
+    }
+
+    /// Drops the next `n` entries, or all that are left if there are not that
+    /// many, without copying their keys. The cursor moves past an entry, and its
+    /// memory is released, before its value is dropped; if that panics, calling
+    /// this again continues with the next entry.
+    fn free_front(&mut self, n: usize) {
         // SAFETY: as in `next`.
         unsafe {
-            while let Some(e) = self.raw.next() {
+            for _ in 0..n {
+                let Some(e) = self.raw.next() else { break };
                 drop(Entry::free(e.as_ptr()));
             }
         }
+    }
+
+    /// Like [`IntoIter::free_front`], from the back.
+    fn free_back(&mut self, n: usize) {
+        // SAFETY: as in `next`.
+        unsafe {
+            for _ in 0..n {
+                let Some(e) = self.raw.next_back() else { break };
+                drop(Entry::free(e.as_ptr()));
+            }
+        }
+    }
+}
+
+impl<V: fmt::Debug> fmt::Debug for IntoIter<V> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.rest().fmt(f)
     }
 }
 
@@ -437,12 +500,35 @@ impl<V> Iterator for IntoIter<V> {
     fn size_hint(&self) -> (usize, Option<usize>) {
         (self.raw.remaining, Some(self.raw.remaining))
     }
+
+    // `count`, `last`, `min` and `max` leave entries out; dropping `self` frees
+    // them.
+
+    fn count(self) -> usize {
+        self.raw.remaining
+    }
+
+    fn last(mut self) -> Option<Self::Item> {
+        self.next_back()
+    }
+
+    min_and_max_at_the_ends!();
+
+    fn nth(&mut self, n: usize) -> Option<Self::Item> {
+        self.free_front(n);
+        self.next()
+    }
 }
 
 impl<V> DoubleEndedIterator for IntoIter<V> {
     fn next_back(&mut self) -> Option<Self::Item> {
         // SAFETY: as in `next`.
         unsafe { self.raw.next_back().map(|e| Entry::into_parts(e.as_ptr())) }
+    }
+
+    fn nth_back(&mut self, n: usize) -> Option<Self::Item> {
+        self.free_back(n);
+        self.next_back()
     }
 }
 
@@ -456,7 +542,7 @@ impl<V> Drop for IntoIter<V> {
 
         impl<V> Drop for Rest<'_, V> {
             fn drop(&mut self) {
-                self.0.free_entries();
+                self.0.free_front(usize::MAX);
                 if !self.0.root.is_null() {
                     // SAFETY: the iterator owns the nodes and is done with them.
                     unsafe { free_nodes_only(self.0.root.cast_mut()) };
@@ -468,6 +554,6 @@ impl<V> Drop for IntoIter<V> {
         // which carries on with the next entry, so nothing leaks. (A second
         // panic while unwinding aborts, as everywhere.)
         let rest = Rest(self);
-        rest.0.free_entries();
+        rest.0.free_front(usize::MAX);
     }
 }
